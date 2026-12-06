@@ -21,9 +21,11 @@ function parseCorpus(text) {
         `unsupported corpus attribute: ${attribute}`,
       );
     }
-    const parts = sections[index + 1].split("\n------------------\n");
-    assert.equal(parts.length, 2, `${name}: expected one output separator`);
-    const source = parts[0].endsWith("\r") ? parts[0].slice(0, -1) : parts[0];
+    const body = sections[index + 1];
+    const end = body.lastIndexOf("\n---\n");
+    assert.notEqual(end, -1, `${name}: missing output separator`);
+    const input = body.slice(0, end);
+    const source = input.endsWith("\r") ? input.slice(0, -1) : input;
     cases.push({ name, source });
   }
   return cases;
@@ -45,13 +47,13 @@ for (const file of readdirSync(corpusDirectory).sort()) {
 
 test("corpus inputs retain document markers, BOM, NUL, whitespace and line endings", () => {
   const text = [
-    "==================\nEmpty\n==================\n\n------------------\n(stream)\n\n",
+    "==================\nEmpty\n==================\n\n---\n(stream)\n\n",
     "==================\nLayout\n:cst\n==================\n",
-    "\uFEFF \t\v\f\r\n---\na\n...\n\n\n------------------\nignored output\n\n",
+    "\uFEFF \t\v\f\r\n---\na\n...\n\n\n---\nignored output\n\n",
     "==================\nNUL\n:cst\n==================\n",
-    "a\0b\n------------------\nignored output\n\n",
+    "a\0b\n---\nignored output\n\n",
     "==================\nFinal CR\n:cst\n==================\n",
-    "a: b\r\r\n------------------\nignored output\n",
+    "a: b\r\r\n---\nignored output\n",
   ].join("");
   assert.deepEqual(parseCorpus(text), [
     { name: "Empty", source: "" },
@@ -65,8 +67,8 @@ test("corpus input reader rejects unsupported conditions and framing", () => {
   for (const text of [
     "not a corpus file",
     "==================\nUnclosed header\n",
-    "==================\n\n==================\na\n------------------\n",
-    "==================\nSkipped\n:skip\n==================\na\n------------------\n",
+    "==================\n\n==================\na\n---\n",
+    "==================\nSkipped\n:skip\n==================\na\n---\n",
     "==================\nNo separator\n==================\na\n",
   ]) {
     assert.throws(() => parseCorpus(text), { code: "ERR_ASSERTION" }, text);

@@ -1,32 +1,30 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import YAML from "@konomanoasa/tree-sitter-yaml";
+import language from "@konomanoasa/tree-sitter-yaml";
 import Parser from "tree-sitter";
 
 test("Node.js language parses YAML with the external scanner and exposes node metadata", () => {
   const parser = new Parser();
-  parser.setLanguage(YAML);
+  parser.setLanguage(language);
+  assert.equal(parser.getLanguage(), language);
   const source = "key:\n  - value\n";
-  const tree = parser.parse(source);
-  assert.equal(tree.rootNode.type, "stream");
-  assert.equal(tree.rootNode.hasError, false);
-  assert.equal(tree.rootNode.text, source);
-  assert.equal(
-    tree.rootNode.descendantsOfType("block_sequence_entry").length,
-    1,
-  );
+  const root = parser.parse(source).rootNode;
+  assert.equal(root.type, "stream");
+  assert.equal(root.hasError, false);
+  assert.equal(root.text, source);
+  assert.equal(root.descendantsOfType("block_sequence_entry").length, 1);
   assert.ok(
-    YAML.nodeTypeInfo.some((node) => node.type === "stream" && node.named),
+    language.nodeTypeInfo.some((node) => node.type === "stream" && node.named),
   );
 });
 
 test("Node.js packaged highlights capture comment text", () => {
   const parser = new Parser();
-  parser.setLanguage(YAML);
-  const tree = parser.parse("# hello\n");
-  const query = new Parser.Query(YAML, YAML.HIGHLIGHTS_QUERY);
+  parser.setLanguage(language);
+  const root = parser.parse("# hello\n").rootNode;
+  const query = new Parser.Query(language, language.HIGHLIGHTS_QUERY);
   assert.deepEqual(
-    query.captures(tree.rootNode).map(({ name, node }) => [name, node.text]),
+    query.captures(root).map(({ name, node }) => [name, node.text]),
     [
       ["comment", "#"],
       ["comment", " hello"],

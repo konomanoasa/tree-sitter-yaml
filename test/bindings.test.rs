@@ -2,11 +2,12 @@ use konomanoasa_tree_sitter_yaml as grammar;
 use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator};
 
 #[test]
-fn parses_valid_source() {
+fn parses_source_and_exposes_node_types_and_highlights() {
   let source = "# hello\nkey:\n  - value\n";
   let language = grammar::LANGUAGE.into();
   let mut parser = Parser::new();
   parser.set_language(&language).unwrap();
+  assert_eq!(language.name(), Some("yaml"));
   let tree = parser.parse(source, None).unwrap();
   let root = tree.root_node();
   assert_eq!(root.kind(), "stream");

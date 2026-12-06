@@ -5,10 +5,13 @@
 
 [
   (scalar_text)
-  (quote_open)
-  (quote_close)
   (directive_parameter_text)
 ] @string
+
+[
+  (quote_open)
+  (quote_close)
+] @punctuation.delimiter
 
 [
   (quoted_escape)

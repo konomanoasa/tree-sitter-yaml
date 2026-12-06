@@ -1,10 +1,77 @@
 ==================
+A tab before a comment does not supply content indentation
+:cst
+==================
+a: [b,
+	# comment
+ c]
+---
+
+0:0  - 2:3    stream
+0:0  - 2:3      document
+0:0  - 2:3        content: block_mapping
+0:0  - 2:3          block_mapping_pair
+0:0  - 0:1            key: plain_scalar
+0:0  - 0:1              scalar_text `a`
+0:1  - 0:2            indicator: value_indicator `:`
+0:2  - 0:3            separation ` `
+0:3  - 2:3            value: flow_sequence
+0:3  - 0:4              opening: flow_sequence_open `[`
+0:4  - 0:5              plain_scalar
+0:4  - 0:5                scalar_text `b`
+0:5  - 0:6              flow_separator `,`
+0:6  - 1:0              line_break
+0:6  - 0:7                `\n`
+1:0  - 1:1              line_prefix
+1:0  - 1:1                separation `\t`
+1:1  - 1:10             comment
+1:1  - 1:2                comment_marker `#`
+1:2  - 1:10               comment_text ` comment`
+1:10 - 2:0              line_break
+1:10 - 1:11               `\n`
+2:0  - 2:1              line_prefix
+2:0  - 2:1                indentation ` `
+2:1  - 2:2              plain_scalar
+2:1  - 2:2                scalar_text `c`
+2:2  - 2:3              closing: flow_sequence_close `]`
+
+==================
+A comment line does not set the indentation of a following block value
+:cst
+==================
+a:
+	# comment: x
+ b
+---
+
+0:0  - 2:2    stream
+0:0  - 2:2      document
+0:0  - 2:2        content: block_mapping
+0:0  - 2:2          block_mapping_pair
+0:0  - 0:1            key: plain_scalar
+0:0  - 0:1              scalar_text `a`
+0:1  - 0:2            indicator: value_indicator `:`
+0:2  - 1:0            line_break
+0:2  - 0:3              `\n`
+1:0  - 1:1            line_prefix
+1:0  - 1:1              separation `\t`
+1:1  - 1:13           comment
+1:1  - 1:2              comment_marker `#`
+1:2  - 1:13             comment_text ` comment: x`
+1:13 - 2:0            line_break
+1:13 - 1:14             `\n`
+2:0  - 2:1            line_prefix
+2:0  - 2:1              indentation ` `
+2:1  - 2:2            value: plain_scalar
+2:1  - 2:2              scalar_text `b`
+
+==================
 A comment-only stream has no document
 :cst
 ==================
 # comment
 
-------------------
+---
 
 0:0 - 1:0   stream
 0:0 - 0:9     comment
@@ -18,7 +85,7 @@ Leading indentation and trailing separation remain outside a scalar
 :cst
 ==================
  a 
-------------------
+---
 
 0:0 - 0:3   stream
 0:0 - 0:1     line_prefix
@@ -36,7 +103,7 @@ a: # a
 ? # k
 : # v
 ? # end
-------------------
+---
 
 0:0 - 3:7   stream
 0:0 - 3:7     document
@@ -80,7 +147,7 @@ Empty and nonempty sequence entries end before their trailing comments
 - # a
   # b
 - value # c
-------------------
+---
 
 0:0  - 2:11   stream
 0:0  - 2:11     document
@@ -115,57 +182,22 @@ A final whitespace-only line is layout without an indentation issue
 ==================
 a: b
  	
-------------------
+---
 
 (stream
   (document
     (block_mapping
       (block_mapping_pair
-        (plain_scalar (scalar_text))
+        (plain_scalar
+          (scalar_text))
         (value_indicator)
         (separation)
-        (plain_scalar (scalar_text)))
+        (plain_scalar
+          (scalar_text)))
       (line_break)
       (line_prefix
         (indentation)
         (separation)))))
-
-==================
-A tab before a comment does not supply content indentation
-:cst
-==================
-a: [b,
-	# comment
- c]
-------------------
-
-0:0  - 2:3    stream
-0:0  - 2:3      document
-0:0  - 2:3        content: block_mapping
-0:0  - 2:3          block_mapping_pair
-0:0  - 0:1            key: plain_scalar
-0:0  - 0:1              scalar_text `a`
-0:1  - 0:2            indicator: value_indicator `:`
-0:2  - 0:3            separation ` `
-0:3  - 2:3            value: flow_sequence
-0:3  - 0:4              opening: flow_sequence_open `[`
-0:4  - 0:5              plain_scalar
-0:4  - 0:5                scalar_text `b`
-0:5  - 0:6              flow_separator `,`
-0:6  - 1:0              line_break
-0:6  - 0:7                `\n`
-1:0  - 1:1              line_prefix
-1:0  - 1:1                separation `\t`
-1:1  - 1:10             comment
-1:1  - 1:2                comment_marker `#`
-1:2  - 1:10               comment_text ` comment`
-1:10 - 2:0              line_break
-1:10 - 1:11               `\n`
-2:0  - 2:1              line_prefix
-2:0  - 2:1                indentation ` `
-2:1  - 2:2              plain_scalar
-2:1  - 2:2                scalar_text `c`
-2:2  - 2:3              closing: flow_sequence_close `]`
 
 ==================
 A tab on an empty flow layout line is separation
@@ -174,7 +206,7 @@ A tab on an empty flow layout line is separation
 a: [b,
 	
  c]
-------------------
+---
 
 0:0 - 2:3   stream
 0:0 - 2:3     document
@@ -202,36 +234,6 @@ a: [b,
 2:2 - 2:3             closing: flow_sequence_close `]`
 
 ==================
-A comment line does not set the indentation of a following block value
-:cst
-==================
-a:
-	# comment: x
- b
-------------------
-
-0:0  - 2:2    stream
-0:0  - 2:2      document
-0:0  - 2:2        content: block_mapping
-0:0  - 2:2          block_mapping_pair
-0:0  - 0:1            key: plain_scalar
-0:0  - 0:1              scalar_text `a`
-0:1  - 0:2            indicator: value_indicator `:`
-0:2  - 1:0            line_break
-0:2  - 0:3              `\n`
-1:0  - 1:1            line_prefix
-1:0  - 1:1              separation `\t`
-1:1  - 1:13           comment
-1:1  - 1:2              comment_marker `#`
-1:2  - 1:13             comment_text ` comment: x`
-1:13 - 2:0            line_break
-1:13 - 1:14             `\n`
-2:0  - 2:1            line_prefix
-2:0  - 2:1              indentation ` `
-2:1  - 2:2            value: plain_scalar
-2:1  - 2:2              scalar_text `b`
-
-==================
 A tab before a comment between nested pairs is layout
 :cst
 ==================
@@ -239,7 +241,7 @@ a:
   b: c
   	# comment: x
   d: e
-------------------
+---
 
 0:0  - 3:6    stream
 0:0  - 3:6      document
@@ -279,12 +281,13 @@ a:
 3:4  - 3:5                separation ` `
 3:5  - 3:6                value: plain_scalar
 3:5  - 3:6                  scalar_text `e`
+
 ==================
 A tab in indentation is distinct from mapping content
 :cst
 ==================
 	key: value
-------------------
+---
 
 0:0  - 0:11   stream
 0:0  - 0:1      line_prefix
@@ -305,7 +308,7 @@ A tab in indentation is distinct from mapping content
 Blanks after a line-start invalid character are separation
 ==================
   a
-------------------
+---
 
 (stream
   issue: (syntax_issue
@@ -321,7 +324,7 @@ A BOM within a comment is forbidden
 :cst
 ==================
 # a﻿b
-------------------
+---
 
 0:0 - 0:7   stream
 0:0 - 0:7     comment
@@ -337,7 +340,7 @@ An adjacent comment reports the absent separation
 :cst
 ==================
 "x"# comment
-------------------
+---
 
 0:0  - 0:12   stream
 0:0  - 0:12     document
@@ -351,4 +354,3 @@ An adjacent comment reports the absent separation
 0:3  - 0:3              missing_separation
 0:3  - 0:4          comment_marker `#`
 0:4  - 0:12         comment_text ` comment`
-
