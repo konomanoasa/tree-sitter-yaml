@@ -1,6 +1,6 @@
 [package]
 name = "konomanoasa-tree-sitter-yaml"
-version = "0.11.5"
+version = "0.12.0"
 description = "Tree-sitter grammar for YAML."
 readme = "README.md"
 license = "MIT"
