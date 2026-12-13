@@ -558,7 +558,6 @@ static bool line_head_boundary(
   }
   return l->get_column(l) == 0 && line_boundary(s, l) != NO_BOUNDARY;
 }
-/* Comment edits must invalidate preceding node reductions. */
 static bool start_comment(
   Scanner *s,
   TSLexer *l,
@@ -635,7 +634,6 @@ static unsigned end_key(Scanner *s) {
   return IMPLICIT_KEY_LIMIT + 1;
 }
 
-/* Layout edits must invalidate preceding node reductions. */
 static void skip_layout(TSLexer *l) {
   for (;;) {
     while (space(l->lookahead)) step(l);
@@ -692,7 +690,6 @@ typedef struct {
   char *closings;
   size_t depth, capacity;
 } FlowStack;
-/* This bit is unused by ']' and '}'. */
 enum { VALUE_CLOSING = 0x02 };
 enum FlowPosition { AT_ENTRY, AT_KEY, AT_VALUE, AT_VALUE_PROPERTIES };
 static bool flow_value(enum FlowPosition position) {
@@ -2564,7 +2561,7 @@ static bool layout_token(TSSymbol token) {
       return false;
   }
 }
-/* Origins past outdent_count may be uninitialized. */
+/* Unused outdent origins may be uninitialized. */
 static size_t state_size(const Scanner *s) {
   return offsetof(Scanner, outdent_origins) +
     s->outdent_count * sizeof(*s->outdent_origins);
@@ -2747,7 +2744,6 @@ bool tree_sitter_yaml_external_scanner_scan(
     default:
       break;
   }
-  /* Look ahead through flow layout and the next codepoint for edit invalidation. */
   if (
     next.flow &&
     next.mode == NORMAL &&

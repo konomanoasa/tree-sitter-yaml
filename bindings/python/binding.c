@@ -15,7 +15,7 @@ static PyObject *language(PyObject *self, PyObject *args) {
 }
 
 static PyMethodDef methods[] = {
-  {"language", language, METH_NOARGS, "Return the YAML language capsule."},
+  {"language", language, METH_NOARGS, "Return the yaml language capsule."},
   {NULL, NULL, 0, NULL},
 };
 

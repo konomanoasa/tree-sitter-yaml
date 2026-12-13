@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { counts, implicitKeyCharacterLimit, issues } from "./support/cst.js";
+import { implicitKeyCharacterLimit, issues } from "./support/cst.js";
 import {
   applyEdits,
   assertEditHistory,
   assertIncrementalEqualsFresh,
   parse,
 } from "./support/parser.js";
+
+function counts(nodes, kinds) {
+  return kinds.map((kind) => nodes.filter((node) => node.kind === kind).length);
+}
 
 test("yaml: block members exclude trailing layout across endings and nesting", () => {
   for (const ending of ["\n", "\r", "\r\n"]) {

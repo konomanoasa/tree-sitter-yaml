@@ -34,30 +34,30 @@ typedef struct {
   uint32_t length, position, marked;
 } Input;
 
-static void advance(TSLexer *lexer, bool skip) {
+static void mock_advance(TSLexer *lexer, bool skip) {
   (void)skip;
   Input *input = (Input *)lexer;
   if (input->position < input->length) input->position++;
   lexer->lookahead =
     input->position < input->length ? input->input[input->position] : 0;
 }
-static void mark_end(TSLexer *lexer) {
+static void mock_mark_end(TSLexer *lexer) {
   ((Input *)lexer)->marked = ((Input *)lexer)->position;
 }
-static uint32_t column(TSLexer *lexer) {
+static uint32_t mock_get_column(TSLexer *lexer) {
   return ((Input *)lexer)->position;
 }
-static bool at_end(const TSLexer *lexer) {
+static bool mock_eof(const TSLexer *lexer) {
   return ((const Input *)lexer)->position == ((const Input *)lexer)->length;
 }
 static Input input(const int32_t *source, uint32_t length) {
   Input result = {0};
   result.input = source;
   result.length = length;
-  result.lexer.advance = advance;
-  result.lexer.mark_end = mark_end;
-  result.lexer.get_column = column;
-  result.lexer.eof = at_end;
+  result.lexer.advance = mock_advance;
+  result.lexer.mark_end = mock_mark_end;
+  result.lexer.get_column = mock_get_column;
+  result.lexer.eof = mock_eof;
   result.lexer.lookahead = length ? source[0] : 0;
   return result;
 }

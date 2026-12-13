@@ -79,8 +79,4 @@ function issues(nodes) {
   });
 }
 
-function counts(nodes, kinds) {
-  return kinds.map((kind) => nodes.filter((node) => node.kind === kind).length);
-}
-
-export { counts, implicitKeyCharacterLimit, issues, parseCst };
+export { implicitKeyCharacterLimit, issues, parseCst };
