@@ -100,7 +100,7 @@ static void test_failed_creation_allows_every_scanner_callback(void) {
   tree_sitter_yaml_external_scanner_deserialize(scanner, NULL, 0);
   tree_sitter_yaml_external_scanner_deserialize(scanner, bytes, sizeof(bytes));
   Input value = input(NULL, 0);
-  bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+  bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
   assert(!tree_sitter_yaml_external_scanner_scan(scanner, &value.lexer, valid));
   tree_sitter_yaml_external_scanner_destroy(scanner);
   assert(live_allocations == 0);
@@ -132,7 +132,7 @@ test_failed_key_lookahead_releases_storage_and_preserves_state(void) {
     source[NESTING_DEPTH + i] = ']';
   }
   Scanner scanner = {.indent = 0, .line = true, .line_context = true};
-  bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+  bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
   valid[MAPPING_START] = true;
   valid[FLOW_SEQUENCE_START] = true;
   char before[TREE_SITTER_SERIALIZATION_BUFFER_SIZE],
@@ -170,7 +170,7 @@ static void test_restored_dedent_matches_original_at_large_depth(void) {
   assert(size <= sizeof(bytes));
   Scanner restored = {0};
   tree_sitter_yaml_external_scanner_deserialize(&restored, bytes, size);
-  bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+  bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
   valid[DEDENT] = true;
   for (unsigned i = 0; i <= INITIAL_INDENT; i++) {
     Input a = input(NULL, 0), b = input(NULL, 0);
@@ -184,7 +184,7 @@ static void test_restored_dedent_matches_original_at_large_depth(void) {
 static void test_outdent_runs_retain_the_outermost_boundary(void) {
   Scanner scanner = {.indent = 8};
   Input value = input(NULL, 0);
-  bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+  bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
   valid[OUTDENT] = valid[RESTORE_INDENT] = valid[INDENT] = valid[DEDENT] = true;
   valid[MAPPING_START] = valid[SEQUENCE_START] = true;
   for (unsigned i = 0; i < 4; i++) {
@@ -226,7 +226,7 @@ static void test_outdent_capacity_preserves_state_and_fits_serialization(void) {
   Scanner scanner = {.indent = 8};
   scanner.implicit_keys[IMPLICIT_KEY_WORDS - 1] = 1;
   Input value = input(NULL, 0);
-  bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+  bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
   valid[OUTDENT] = valid[RESTORE_INDENT] = valid[INDENT] = valid[DEDENT] = true;
   valid[MAPPING_START] = true;
   for (unsigned depth = 0; depth < MAXIMUM_OUTDENT_DEPTH; depth++) {
@@ -267,7 +267,7 @@ static void test_failed_scan_preserves_serialized_state(void) {
   char before[TREE_SITTER_SERIALIZATION_BUFFER_SIZE],
     after[TREE_SITTER_SERIALIZATION_BUFFER_SIZE];
   unsigned size = tree_sitter_yaml_external_scanner_serialize(&scanner, before);
-  bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+  bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
   const int32_t source[] = {'"'};
   Input value = input(source, COUNT(source));
   assert(
@@ -283,7 +283,7 @@ test_error_recovery_refuses_all_tokens_without_changing_state(void) {
   char before[TREE_SITTER_SERIALIZATION_BUFFER_SIZE],
     after[TREE_SITTER_SERIALIZATION_BUFFER_SIZE];
   unsigned size = tree_sitter_yaml_external_scanner_serialize(&scanner, before);
-  bool valid[ERROR_SENTINEL + 1];
+  bool valid[TOKEN_COUNT];
   for (unsigned i = 0; i < COUNT(valid); i++) valid[i] = true;
   const int32_t source[] = {'[', 'a', ']'};
   Input value = input(source, COUNT(source));
@@ -298,7 +298,7 @@ static void test_lookahead_does_not_extend_missing_issue_range(void) {
   Scanner scanner = {.indent = 0, .mode = PLAIN};
   const int32_t source[] = {' ', ' ', '#', 'x'};
   Input value = input(source, COUNT(source));
-  bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+  bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
   valid[PLAIN_END] = true;
   assert(tree_sitter_yaml_external_scanner_scan(&scanner, &value.lexer, valid));
   assert(value.marked == 0);
@@ -308,14 +308,14 @@ static void test_flow_entry_start_does_not_scan_collection_body(void) {
   Scanner scanner = {.indent = -1, .flow = 1};
   const int32_t source[] = {'[', '[', 'x', ']', ']', ':', ' ', 'v'};
   Input value = input(source, COUNT(source));
-  bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+  bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
   valid[IMPLICIT_KEY_START] = true;
   valid[FLOW_SEQ_PAIR_START] = true;
   assert(tree_sitter_yaml_external_scanner_scan(&scanner, &value.lexer, valid));
   assert(value.lexer.result_symbol == IMPLICIT_KEY_START);
   assert(value.position == 1 && value.marked == 0);
   value = input(source, COUNT(source));
-  memcpy(valid, (bool[ERROR_SENTINEL + 1]){LAYOUT_TOKENS}, sizeof(valid));
+  memcpy(valid, (bool[TOKEN_COUNT]){LAYOUT_TOKENS}, sizeof(valid));
   valid[FLOW_SEQUENCE_START] = true;
   assert(tree_sitter_yaml_external_scanner_scan(&scanner, &value.lexer, valid));
   assert(value.lexer.result_symbol == FLOW_SEQUENCE_START);
@@ -343,7 +343,7 @@ static void test_flow_layout_lookahead_follows_only_node_ends(void) {
     assert(length <= MAX_SOURCE_CHARACTERS);
     for (size_t j = 0; j < length; j++) source[j] = cases[i].source[j];
     Input value = input(source, (uint32_t)length);
-    bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+    bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
     valid[cases[i].token] = true;
     assert(
       tree_sitter_yaml_external_scanner_scan(&scanner, &value.lexer, valid)
@@ -364,7 +364,7 @@ test_block_key_lookahead_survives_indentation_and_restoration(void) {
   };
   const int32_t source[] = {'[', 'a', '"', 'b', ']', ':', ' ', 'v'};
   Input value = input(source, COUNT(source));
-  bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+  bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
   valid[INDENT] = true;
   valid[MAPPING_START] = true;
   valid[FLOW_SEQUENCE_START] = true;
@@ -385,7 +385,7 @@ test_block_key_lookahead_survives_indentation_and_restoration(void) {
 
   const int32_t colon[] = {':', ' ', 'v'};
   value = input(colon, sizeof(colon) / sizeof(colon[0]));
-  memcpy(valid, (bool[ERROR_SENTINEL + 1]){LAYOUT_TOKENS}, sizeof(valid));
+  memcpy(valid, (bool[TOKEN_COUNT]){LAYOUT_TOKENS}, sizeof(valid));
   valid[VALUE_INDICATOR] = true;
   assert(
     tree_sitter_yaml_external_scanner_scan(&restored, &value.lexer, valid)
@@ -421,7 +421,7 @@ static void test_deep_mismatched_key_lookahead_releases_its_storage(void) {
     memcpy(source + NESTING_DEPTH, cases[i].inner, sizeof(cases[i].inner));
     Input value =
       input(source, KEY_LENGTH + (cases[i].has_value ? SUFFIX_LENGTH : 0));
-    bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+    bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
     valid[MAPPING_START] = true;
     valid[FLOW_SEQUENCE_START] = true;
     assert(
@@ -680,7 +680,7 @@ static void test_unicode_escape_boundaries_preserve_tokens_and_ranges(void) {
     {"\\uD8", INVALID_ESCAPE, 4},
     {"\\uD800", INVALID_ESCAPE, 6},
   };
-  bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+  bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
   valid[QUOTED_ESCAPE] = true;
   valid[INVALID_ESCAPE] = true;
   valid[INCOMPLETE_ESCAPE] = true;
@@ -742,7 +742,7 @@ static void test_scalar_endings_converge_after_different_indentation(void) {
       };
       const int32_t marker[] = {'-', '-', '-', '\n'};
       Input value = input(marker, cases[i].boundary ? COUNT(marker) : 0);
-      bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+      bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
       valid[cases[i].token] = true;
       assert(
         tree_sitter_yaml_external_scanner_scan(&scanner, &value.lexer, valid)
@@ -802,7 +802,7 @@ static void test_completed_block_value_contexts_serialize_identically(void) {
       assert(length <= MAX_SOURCE_CHARACTERS);
       for (uint32_t j = 0; j < length; j++) source[j] = cases[i].source[j];
       Input value = input(source, length);
-      bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+      bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
       valid[cases[i].token] = true;
       assert(
         tree_sitter_yaml_external_scanner_scan(&scanner, &value.lexer, valid)
@@ -1036,7 +1036,7 @@ static void test_finished_constructs_converge_to_identical_states(void) {
       uint32_t start = 0;
       for (unsigned j = 0; j < h->token_count; j++) {
         Input value = input(source + start, length - start);
-        bool valid[ERROR_SENTINEL + 1] = {LAYOUT_TOKENS};
+        bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
         valid[h->tokens[j]] = true;
         for (unsigned k = 0; k < COUNT(co_valid); k++)
           if (h->tokens[j] == co_valid[k][0]) valid[co_valid[k][1]] = true;
