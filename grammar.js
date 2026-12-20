@@ -202,7 +202,13 @@ export default grammar({
     $._single_open,
     $._double_open,
     $.quote_close,
-    $.quoted_escape,
+    $._simple_escape,
+    $._byte_escape,
+    $._short_escape,
+    $._long_escape,
+    $._byte_digits,
+    $._short_digits,
+    $._long_digits,
     $.escaped_quote,
     $.scalar_line_break,
     $.scalar_line_prefix,
@@ -277,7 +283,7 @@ export default grammar({
     $._tag_uri_end,
     $.uri_text,
     $.tag_suffix_text,
-    $.uri_escape,
+    $._uri_escape_prefix,
     $._yaml_directive_start,
     $._tag_directive_start,
     $._reserved_directive_start,
@@ -288,6 +294,7 @@ export default grammar({
     $._yaml_version_start,
     $._invalid_yaml_version_start,
     $.yaml_version_text,
+    $.yaml_version_dot,
     $._tag_prefix_start,
     $._tag_prefix_end,
     $._directive_parameter_start,
@@ -367,7 +374,7 @@ export default grammar({
     yaml_version: ($) => seq($._yaml_version_start, $._yaml_version_body),
     _yaml_version_body: ($) =>
       seq(
-        repeat1(choice($.yaml_version_text, invalid($))),
+        repeat1(choice($.yaml_version_text, $.yaml_version_dot, invalid($))),
         $._directive_word_end,
       ),
     tag_directive: ($) =>
@@ -626,6 +633,14 @@ export default grammar({
         issue($, "incomplete_escape"),
         seq($._undecodable_escape_prefix, issue($, "invalid_encoding")),
       ]),
+    quoted_escape: ($) =>
+      choice(
+        $._simple_escape,
+        hexEscape($, $._byte_escape, $._byte_digits),
+        hexEscape($, $._short_escape, $._short_digits),
+        hexEscape($, $._long_escape, $._long_digits),
+      ),
+    uri_escape: ($) => hexEscape($, $._uri_escape_prefix, $._byte_digits),
     line_continuation: ($) =>
       prec.right(
         seq(
@@ -1005,6 +1020,13 @@ function names($, name, end) {
       missing($, name),
     ),
     end,
+  );
+}
+
+function hexEscape($, prefix, digits) {
+  return seq(
+    alias(prefix, $.escape_prefix),
+    field("digits", alias(digits, $.escape_hex_digits)),
   );
 }
 

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import language from "@konomanoasa/tree-sitter-yaml";
+import Parser from "tree-sitter";
 import { root } from "../scripts/tree-sitter.js";
 import { issues, parseCst } from "./support/cst.js";
 import { parse } from "./support/parser.js";
@@ -292,4 +294,147 @@ test("yaml: decoding failures stay isolated across syntax boundaries", () => {
       );
     }
   }
+});
+
+test("UTF-16 buffer boundaries inside a surrogate pair keep its leaf and the issues", () => {
+  const parser = new Parser();
+  parser.setLanguage(language);
+  for (const { source, leaf, expected } of [
+    {
+      source: "#a日本😀éz\n",
+      leaf: ["comment_text", "a日本😀éz"],
+      expected: [],
+    },
+    { source: "#😀\n", leaf: ["comment_text", "😀"], expected: [] },
+    { source: "|\n 😀\n", leaf: ["scalar_text", "😀"], expected: [] },
+    { source: 'key: "a😀b"\n', leaf: ["scalar_text", "a😀b"], expected: [] },
+    { source: '"😀"\n', leaf: ["scalar_text", "😀"], expected: [] },
+    {
+      source: '"\\😀"\n',
+      leaf: ["invalid_escape", "\\😀"],
+      expected: [["invalid_escape", "\\😀"]],
+    },
+    {
+      source: '"\\x4😀"\n',
+      leaf: ["scalar_text", "😀"],
+      expected: [["invalid_escape", "\\x4"]],
+    },
+    { source: "😀: v\n", leaf: ["scalar_text", "😀"], expected: [] },
+    { source: "a😀b\n", leaf: ["scalar_text", "a😀b"], expected: [] },
+    { source: "a 😀\n", leaf: ["scalar_text", "a 😀"], expected: [] },
+    { source: " \t😀- a\n", leaf: ["scalar_text", "😀- a"], expected: [] },
+    { source: "&😀 a\n", leaf: ["anchor_name", "😀"], expected: [] },
+    { source: "&a😀 a\n", leaf: ["anchor_name", "a😀"], expected: [] },
+    {
+      source: "!😀!a b\n",
+      leaf: ["invalid_tag_handle", "😀"],
+      expected: [["invalid_tag_handle", "😀"]],
+    },
+    {
+      source: "!a😀b c\n",
+      leaf: ["invalid_tag_character", "😀"],
+      expected: [["invalid_tag_character", "😀"]],
+    },
+    {
+      source: "!a%4😀 b\n",
+      leaf: ["invalid_tag_character", "😀"],
+      expected: [
+        ["invalid_uri_escape", "%4"],
+        ["invalid_tag_character", "😀"],
+      ],
+    },
+    {
+      source: "%Y😀AML\n---\n",
+      leaf: ["directive_name", "Y😀AML"],
+      expected: [],
+    },
+    {
+      source: "%YAML 1.2😀\n---\n",
+      leaf: ["yaml_version_text", "2😀"],
+      expected: [["invalid_yaml_version", "1.2😀"]],
+    },
+    {
+      source: "%TAG !😀 a\n---\n",
+      leaf: ["invalid_tag_handle", "😀"],
+      expected: [
+        ["invalid_tag_handle", "😀"],
+        ["missing_tag_handle_close", ""],
+      ],
+    },
+    {
+      source: "%FOO a😀b\n---\n",
+      leaf: ["directive_parameter_text", "a😀b"],
+      expected: [],
+    },
+    {
+      source: "|😀\n x\n",
+      leaf: ["invalid_header_character", "😀"],
+      expected: [["invalid_header_character", "😀"]],
+    },
+    {
+      source: "... 😀\n",
+      leaf: ["unexpected_document_end_content", "😀"],
+      expected: [["unexpected_document_end_content", "😀"]],
+    },
+  ]) {
+    const index = source.search(/[\ud800-\udbff]/);
+    for (let bufferSize = 2; bufferSize <= index + 2; bufferSize++) {
+      const message = JSON.stringify({ source, bufferSize });
+      const root = parser.parse(source, null, { bufferSize }).rootNode;
+      let node = root;
+      for (;;) {
+        const child = node.children.find(
+          ({ startIndex, endIndex }) => startIndex <= index && index < endIndex,
+        );
+        if (!child) break;
+        node = child;
+      }
+      assert.equal(root.hasError, false, message);
+      assert.deepEqual([node.type, node.text], leaf, message);
+      assert.deepEqual(
+        root
+          .descendantsOfType("syntax_issue")
+          .map((issue) => [issue.firstChild?.firstChild?.type, issue.text]),
+        expected,
+        message,
+      );
+    }
+  }
+});
+
+test("UTF-16 lone surrogates form one decoding issue up to a surrogate pair", () => {
+  const parser = new Parser();
+  parser.setLanguage(language);
+  for (const { source, expected } of [
+    { source: "#\ud800\ud800x\n", expected: [[1, 3]] },
+    { source: "#\ud800😀x\n", expected: [[1, 2]] },
+    { source: '"a\ud800\ud800b"\n', expected: [[2, 4]] },
+    { source: "|\n \ud800\ud800\n", expected: [[3, 5]] },
+    { source: "a\udc00😀b\n", expected: [[1, 2]] },
+    { source: "\ud800😀: v\n", expected: [[0, 1]] },
+  ]) {
+    for (let bufferSize = 2; bufferSize <= source.length + 1; bufferSize++) {
+      const message = JSON.stringify({ source, bufferSize });
+      const root = parser.parse(source, null, { bufferSize }).rootNode;
+      assert.equal(root.hasError, false, message);
+      assert.deepEqual(
+        root
+          .descendantsOfType("invalid_encoding")
+          .map(({ startIndex, endIndex }) => [startIndex, endIndex]),
+        expected,
+        message,
+      );
+    }
+  }
+});
+
+test("a YAML directive keeps its two digit runs and the separating dot", () => {
+  const parser = new Parser();
+  parser.setLanguage(language);
+  const root = parser.parse("%YAML 1.2\n---\na: b\n").rootNode;
+  assert.equal(root.hasError, false);
+  assert.deepEqual(
+    root.descendantsOfType("yaml_version")[0].children.map((n) => n.text),
+    ["1", ".", "2"],
+  );
 });

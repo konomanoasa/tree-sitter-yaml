@@ -1728,6 +1728,32 @@
     }
   },
   {
+    "type": "quoted_escape",
+    "named": true,
+    "fields": {
+      "digits": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "escape_hex_digits",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "escape_prefix",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "reserved_directive",
     "named": true,
     "fields": {
@@ -2245,6 +2271,32 @@
     }
   },
   {
+    "type": "uri_escape",
+    "named": true,
+    "fields": {
+      "digits": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "escape_hex_digits",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "escape_prefix",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "verbatim_tag",
     "named": true,
     "fields": {
@@ -2356,6 +2408,10 @@
       "required": false,
       "types": [
         {
+          "type": "yaml_version_dot",
+          "named": true
+        },
+        {
           "type": "yaml_version_text",
           "named": true
         }
@@ -2419,7 +2475,15 @@
     "named": true
   },
   {
+    "type": "escape_hex_digits",
+    "named": true
+  },
+  {
     "type": "escape_indicator",
+    "named": true
+  },
+  {
+    "type": "escape_prefix",
     "named": true
   },
   {
@@ -2604,10 +2668,6 @@
     "named": true
   },
   {
-    "type": "quoted_escape",
-    "named": true
-  },
-  {
     "type": "scalar_line_break",
     "named": true
   },
@@ -2665,10 +2725,6 @@
     "named": true
   },
   {
-    "type": "uri_escape",
-    "named": true
-  },
-  {
     "type": "uri_text",
     "named": true
   },
@@ -2682,6 +2738,10 @@
   },
   {
     "type": "verbatim_tag_open",
+    "named": true
+  },
+  {
+    "type": "yaml_version_dot",
     "named": true
   },
   {

@@ -163,6 +163,7 @@ typedef struct {
   uint64_t marked_characters;
   bool broken, marked_broken;
   bool separated, marked_separation;
+  bool ahead;
   bool allocation_failed;
 } Cursor;
 
@@ -181,8 +182,14 @@ static bool flow_indicator(int32_t c) {
 static bool flow_entry_end(int32_t c) {
   return c == ',' || c == ']' || c == '}';
 }
+static bool high_surrogate(int32_t c) {
+  return c >= 0xd800 && c <= 0xdbff;
+}
+static bool low_surrogate(int32_t c) {
+  return c >= 0xdc00 && c <= 0xdfff;
+}
 static bool invalid_encoding(int32_t c) {
-  return c < 0 || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff);
+  return c < 0 || c > 0x10ffff || high_surrogate(c) || low_surrogate(c);
 }
 static bool invalid_quoted(int32_t c) {
   return invalid_encoding(c) ||
@@ -245,11 +252,17 @@ static bool property_line_follows(
 
 static void cursor_advance(TSLexer *lexer, bool skip) {
   Cursor *cursor = (Cursor *)lexer;
+  int32_t c = lexer->lookahead;
   cursor->characters++;
-  cursor->separated = space(lexer->lookahead);
-  cursor->broken |= newline(lexer->lookahead);
-  cursor->column = newline(lexer->lookahead) ? 0 : cursor->column + 1;
-  cursor->source->advance(cursor->source, skip);
+  cursor->separated = space(c);
+  cursor->broken |= newline(c);
+  cursor->column = newline(c) ? 0 : cursor->column + 1;
+  if (cursor->ahead) cursor->ahead = false;
+  else {
+    cursor->source->advance(cursor->source, skip);
+    if (high_surrogate(c) && low_surrogate(cursor->source->lookahead))
+      cursor->source->advance(cursor->source, skip);
+  }
   lexer->lookahead = cursor->source->lookahead;
 }
 static void cursor_mark(TSLexer *lexer) {
@@ -258,14 +271,28 @@ static void cursor_mark(TSLexer *lexer) {
   cursor->marked_characters = cursor->characters;
   cursor->marked_broken = cursor->broken;
   cursor->marked_separation = cursor->separated;
-  cursor->source->mark_end(cursor->source);
+  if (!cursor->ahead) cursor->source->mark_end(cursor->source);
+}
+static int32_t cursor_lookahead(TSLexer *lexer, bool mark) {
+  Cursor *cursor = (Cursor *)lexer;
+  int32_t high = lexer->lookahead;
+  if (cursor->ahead || !high_surrogate(high)) return high;
+  if (mark) cursor_mark(lexer);
+  cursor->source->advance(cursor->source, false);
+  int32_t low = cursor->source->lookahead;
+  if (low_surrogate(low)) {
+    cursor->source->advance(cursor->source, false);
+    lexer->lookahead = 0x10000 + ((high - 0xd800) << 10) + (low - 0xdc00);
+  }
+  cursor->ahead = true;
+  return lexer->lookahead;
 }
 static uint32_t cursor_column(TSLexer *lexer) {
   return ((Cursor *)lexer)->column;
 }
 static bool cursor_eof(const TSLexer *lexer) {
   const Cursor *cursor = (const Cursor *)lexer;
-  return cursor->source->eof(cursor->source);
+  return !cursor->ahead && cursor->source->eof(cursor->source);
 }
 static uint64_t cursor_characters(const TSLexer *lexer) {
   return ((const Cursor *)lexer)->characters;
@@ -479,7 +506,8 @@ static bool start_plain(Scanner *s, TSLexer *l, const bool *valid) {
 }
 static bool scan_invalid_character(TSLexer *l, const bool *valid, bool quoted) {
   bool (*invalid)(int32_t) = quoted ? invalid_quoted : invalid_unquoted;
-  if (l->eof(l) || !invalid(l->lookahead)) return false;
+  if (l->eof(l) || !invalid(cursor_lookahead(l, true))) return false;
+  if (l->lookahead == 0xfeff) return take(l, valid, INVALID_CHARACTER);
   bool undecodable = invalid_encoding(l->lookahead);
   enum Token token = undecodable ? INVALID_ENCODING : INVALID_CHARACTER;
   if (!valid[token]) return false;
@@ -487,7 +515,8 @@ static bool scan_invalid_character(TSLexer *l, const bool *valid, bool quoted) {
     step(l);
   } while (
     !l->eof(l) &&
-    invalid(l->lookahead) &&
+    invalid(cursor_lookahead(l, true)) &&
+    l->lookahead != 0xfeff &&
     invalid_encoding(l->lookahead) == undecodable
   );
   return finish(l, valid, token);
@@ -497,7 +526,7 @@ static bool word_end(TSLexer *l) {
   return l->eof(l) || space(l->lookahead);
 }
 static bool word_part_end(TSLexer *l) {
-  return word_end(l) || invalid_unquoted(l->lookahead);
+  return word_end(l) || invalid_unquoted(cursor_lookahead(l, true));
 }
 static bool scan_word(TSLexer *l, const bool *valid, enum Token token) {
   do {
@@ -505,14 +534,18 @@ static bool scan_word(TSLexer *l, const bool *valid, enum Token token) {
   } while (!word_part_end(l));
   return finish(l, valid, token);
 }
+
 static bool scan_line_text(TSLexer *l, const bool *valid, enum Token token) {
-  if (scan_invalid_character(l, valid, false)) return true;
-  do {
+  bool content = false;
+  while (!l->eof(l) && !newline(l->lookahead)) {
+    if (invalid_unquoted(cursor_lookahead(l, true))) {
+      if (!content) return scan_invalid_character(l, valid, false);
+      break;
+    }
     step(l);
-  } while (
-    !l->eof(l) && !newline(l->lookahead) && !invalid_unquoted(l->lookahead)
-  );
-  return finish(l, valid, token);
+    content = true;
+  }
+  return content && finish(l, valid, token);
 }
 
 static enum Boundary document_marker_tail(TSLexer *l, int32_t marker) {
@@ -931,10 +964,28 @@ static unsigned hex_digits(TSLexer *l, unsigned remaining, uint32_t *value) {
     if (digit == 16) break;
     *value = (*value << 4) | digit;
     step(l);
-    l->mark_end(l);
     remaining--;
   }
   return remaining;
+}
+
+static enum Token end_hex_escape(
+  TSLexer *l,
+  unsigned digits,
+  enum Token prefix,
+  enum Token incomplete,
+  enum Token invalid
+) {
+  uint32_t value;
+  unsigned remaining = hex_digits(l, digits, &value);
+  uint64_t lower = (uint64_t)value << (remaining * 4);
+  uint64_t upper = lower | ((UINT64_C(1) << (remaining * 4)) - 1);
+  bool ok = lower <= 0x10ffff && (lower < 0xd800 || upper > 0xdfff);
+  if (!remaining && ok) return prefix;
+  l->mark_end(l);
+  if (ok && invalid_encoding(cursor_lookahead(l, true)))
+    return UNDECODABLE_ESCAPE_PREFIX;
+  return ok && l->eof(l) ? incomplete : invalid;
 }
 
 static bool word_char(int32_t c) {
@@ -966,7 +1017,7 @@ static bool scan_name(Scanner *s, TSLexer *l, const bool *valid) {
   if (scan_invalid_character(l, valid, false)) return true;
   do {
     step(l);
-  } while (!name_boundary(l) && !invalid_unquoted(l->lookahead));
+  } while (!name_boundary(l) && !invalid_unquoted(cursor_lookahead(l, true)));
   return finish(l, valid, anchor ? ANCHOR_NAME : ALIAS_NAME);
 }
 
@@ -1064,16 +1115,16 @@ static bool scan_uri(Scanner *s, TSLexer *l, const bool *valid) {
   if (l->lookahead == '%') {
     step(l);
     l->mark_end(l);
-    uint32_t value;
-    unsigned remaining = hex_digits(l, 2, &value);
-    if (remaining && invalid_encoding(l->lookahead))
-      return emit(l, valid, UNDECODABLE_ESCAPE_PREFIX);
     return emit(
       l,
       valid,
-      !remaining    ? URI_ESCAPE
-        : l->eof(l) ? INCOMPLETE_URI_ESCAPE
-                    : INVALID_URI_ESCAPE
+      end_hex_escape(
+        l,
+        2,
+        URI_ESCAPE_PREFIX,
+        INCOMPLETE_URI_ESCAPE,
+        INVALID_URI_ESCAPE
+      )
     );
   }
   if (!uri_char(l->lookahead, suffix)) {
@@ -1081,7 +1132,7 @@ static bool scan_uri(Scanner *s, TSLexer *l, const bool *valid) {
       step(l);
     } while (
       !uri_boundary(l, prefix, suffix) &&
-      !invalid_unquoted(l->lookahead) &&
+      !invalid_unquoted(cursor_lookahead(l, true)) &&
       l->lookahead != '%' &&
       !uri_char(l->lookahead, suffix)
     );
@@ -1098,8 +1149,9 @@ static bool start_directive(Scanner *s, TSLexer *l, const bool *valid) {
   unsigned length = 0;
   step(l);
   while (!word_end(l)) {
-    if (!invalid_unquoted(l->lookahead)) {
-      if (length < 4 && l->lookahead < 128) name[length] = (char)l->lookahead;
+    int32_t c = cursor_lookahead(l, false);
+    if (!invalid_unquoted(c)) {
+      if (length < 4 && c < 128) name[length] = (char)c;
       if (length < 5) length++;
     }
     step(l);
@@ -1149,7 +1201,7 @@ scan_yaml_version(Scanner *s, TSLexer *l, const bool *valid, bool end) {
   unsigned part = 0;
   bool correct = true;
   do {
-    int32_t c = l->lookahead;
+    int32_t c = cursor_lookahead(l, false);
     if (c >= '0' && c <= '9') {
       if (part == 0 || part == 2) part++;
     } else if (c == '.' && part == 1) part = 2;
@@ -1171,11 +1223,15 @@ static bool scan_directive_word(Scanner *s, TSLexer *l, const bool *valid) {
     return emit(l, valid, DIRECTIVE_WORD_END);
   }
   if (scan_invalid_character(l, valid, false)) return true;
-  return scan_word(
-    l,
-    valid,
-    s->mode == VERSION_BODY ? YAML_VERSION_TEXT : DIRECTIVE_PARAMETER_TEXT
-  );
+  if (s->mode != VERSION_BODY)
+    return scan_word(l, valid, DIRECTIVE_PARAMETER_TEXT);
+  if (l->lookahead == '.') {
+    step(l);
+    return finish(l, valid, YAML_VERSION_DOT);
+  }
+  do step(l);
+  while (l->lookahead != '.' && !word_part_end(l));
+  return finish(l, valid, YAML_VERSION_TEXT);
 }
 static bool
 scan_directive_handle(Scanner *s, TSLexer *l, const bool *valid, bool end) {
@@ -1188,7 +1244,8 @@ scan_directive_handle(Scanner *s, TSLexer *l, const bool *valid, bool end) {
     step(l);
     if (l->lookahead == '!') s->handle_form = SECONDARY_HANDLE;
     else {
-      while (!l->eof(l) && invalid_unquoted(l->lookahead)) step(l);
+      while (!l->eof(l) && invalid_unquoted(cursor_lookahead(l, false)))
+        step(l);
       s->handle_form = word_end(l) ? PRIMARY_HANDLE : NAMED_HANDLE;
     }
     s->directive_handle = true;
@@ -1332,7 +1389,7 @@ static bool scan_escape(Scanner *s, TSLexer *l, const bool *valid) {
       s->quote_line_empty ? INVALID_LINE_CONTINUATION : ESCAPE_INDICATOR
     );
   if (l->eof(l)) return emit(l, valid, INCOMPLETE_ESCAPE);
-  if (invalid_quoted(l->lookahead))
+  if (invalid_quoted(cursor_lookahead(l, true)))
     return emit(
       l,
       valid,
@@ -1344,23 +1401,17 @@ static bool scan_escape(Scanner *s, TSLexer *l, const bool *valid) {
   unsigned digits = c == 'x' ? 2 : c == 'u' ? 4 : c == 'U' ? 8 : 0;
   step(l);
   l->mark_end(l);
+  enum Token token = ok ? SIMPLE_ESCAPE : INVALID_ESCAPE;
   if (digits) {
-    uint32_t value;
-    unsigned remaining = hex_digits(l, digits, &value);
-    uint64_t lower = (uint64_t)value << (remaining * 4);
-    uint64_t upper = lower | ((UINT64_C(1) << (remaining * 4)) - 1);
-    ok = lower <= 0x10ffff && (lower < 0xd800 || upper > 0xdfff);
-    if (remaining && ok && invalid_encoding(l->lookahead))
-      return emit(l, valid, UNDECODABLE_ESCAPE_PREFIX);
-    if (remaining)
-      return emit(
-        l,
-        valid,
-        l->eof(l) && ok ? INCOMPLETE_ESCAPE : INVALID_ESCAPE
-      );
+    enum Token prefix = digits == 2 ? BYTE_ESCAPE
+      : digits == 4                 ? SHORT_ESCAPE
+                                    : LONG_ESCAPE;
+    token =
+      end_hex_escape(l, digits, prefix, INCOMPLETE_ESCAPE, INVALID_ESCAPE);
+    ok = token == prefix;
   }
   if (ok) s->quote_line_empty = false;
-  return emit(l, valid, ok ? QUOTED_ESCAPE : INVALID_ESCAPE);
+  return emit(l, valid, token);
 }
 static bool scan_quote(Scanner *s, TSLexer *l, const bool *valid) {
   int32_t quote = s->mode == SINGLE ? '\'' : '"';
@@ -1387,7 +1438,7 @@ static bool scan_quote(Scanner *s, TSLexer *l, const bool *valid) {
     !l->eof(l) &&
     l->lookahead != quote &&
     !newline(l->lookahead) &&
-    !invalid_quoted(l->lookahead) &&
+    !invalid_quoted(cursor_lookahead(l, true)) &&
     !(s->mode == DOUBLE && l->lookahead == '\\')
   ) {
     if (blank(l->lookahead)) {
@@ -1482,7 +1533,7 @@ static bool scan_plain(Scanner *s, TSLexer *l, const bool *valid) {
   if (!text && scan_invalid_character(l, valid, false)) return true;
   l->mark_end(l);
   while (!l->eof(l)) {
-    int32_t c = l->lookahead;
+    int32_t c = cursor_lookahead(l, true);
     if (newline(c) || invalid_unquoted(c) || (s->flow && flow_indicator(c)))
       break;
     if (c == ':') {
@@ -1497,7 +1548,7 @@ static bool scan_plain(Scanner *s, TSLexer *l, const bool *valid) {
     if (blank(c)) {
       skip_blanks(l);
       if (layout_follows(l)) break;
-      if (invalid_unquoted(l->lookahead)) {
+      if (invalid_unquoted(cursor_lookahead(l, true))) {
         text = true;
         l->mark_end(l);
         break;
@@ -1978,7 +2029,8 @@ static bool begin_line_prefix(Scanner *s, TSLexer *l, const bool *valid) {
   if (!s->layout_only && !s->flow) {
     if (valid[DOCUMENT_OPEN])
       while (
-        !l->eof(l) && (blank(l->lookahead) || invalid_unquoted(l->lookahead))
+        !l->eof(l) &&
+        (blank(l->lookahead) || invalid_unquoted(cursor_lookahead(l, false)))
       )
         step(l);
     bool unfinished = false;
@@ -2444,6 +2496,15 @@ static bool scan_property_tail(Scanner *s, TSLexer *l, const bool *valid) {
 
 static bool scan(Scanner *s, TSLexer *l, const bool *valid) {
   if (valid[ERROR_SENTINEL]) return false;
+  if (valid[BYTE_DIGITS] || valid[SHORT_DIGITS] || valid[LONG_DIGITS]) {
+    uint32_t value;
+    enum Token token = valid[BYTE_DIGITS] ? BYTE_DIGITS
+      : valid[SHORT_DIGITS]               ? SHORT_DIGITS
+                                          : LONG_DIGITS;
+    unsigned digits = token == BYTE_DIGITS ? 2 : token == SHORT_DIGITS ? 4 : 8;
+    if (hex_digits(l, digits, &value)) return false;
+    return finish(l, valid, token);
+  }
   l->mark_end(l);
   if (s->mode == NORMAL && valid[EMPTY_PROPERTIES_END])
     return scan_property_tail(s, l, valid);
@@ -2561,7 +2622,6 @@ static bool layout_token(TSSymbol token) {
       return false;
   }
 }
-/* Unused outdent origins may be uninitialized. */
 static size_t state_size(const Scanner *s) {
   return offsetof(Scanner, outdent_origins) +
     s->outdent_count * sizeof(*s->outdent_origins);

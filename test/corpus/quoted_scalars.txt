@@ -460,9 +460,15 @@ All supported quoted escapes retain their source spellings
 0:29 - 0:31         quoted_escape `\\_`
 0:31 - 0:33         quoted_escape `\\L`
 0:33 - 0:35         quoted_escape `\\P`
-0:35 - 0:39         quoted_escape `\\x41`
-0:39 - 0:45         quoted_escape `\\u3042`
-0:45 - 0:55         quoted_escape `\\U0001F600`
+0:35 - 0:39         quoted_escape
+0:35 - 0:37           escape_prefix `\\x`
+0:37 - 0:39           digits: escape_hex_digits `41`
+0:39 - 0:45         quoted_escape
+0:39 - 0:41           escape_prefix `\\u`
+0:41 - 0:45           digits: escape_hex_digits `3042`
+0:45 - 0:55         quoted_escape
+0:45 - 0:47           escape_prefix `\\U`
+0:47 - 0:55           digits: escape_hex_digits `0001F600`
 0:55 - 0:56         closing: quote_close `\"`
 
 ==================

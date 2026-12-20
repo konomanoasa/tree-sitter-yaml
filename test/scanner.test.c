@@ -672,8 +672,11 @@ static void test_unicode_escape_boundaries_preserve_tokens_and_ranges(void) {
     unsigned end;
   } cases[] = {
     {"\\U", INCOMPLETE_ESCAPE, 2},
-    {"\\U00000000", QUOTED_ESCAPE, 10},
-    {"\\U0010FFFF", QUOTED_ESCAPE, 10},
+    {"\\n", SIMPLE_ESCAPE, 2},
+    {"\\x410", BYTE_ESCAPE, 2},
+    {"\\u0041", SHORT_ESCAPE, 2},
+    {"\\U00000000", LONG_ESCAPE, 2},
+    {"\\U0010FFFF", LONG_ESCAPE, 2},
     {"\\UFFFFFFFF", INVALID_ESCAPE, 10},
     {"\\U1", INVALID_ESCAPE, 3},
     {"\\uD", INCOMPLETE_ESCAPE, 3},
@@ -681,7 +684,10 @@ static void test_unicode_escape_boundaries_preserve_tokens_and_ranges(void) {
     {"\\uD800", INVALID_ESCAPE, 6},
   };
   bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
-  valid[QUOTED_ESCAPE] = true;
+  valid[SIMPLE_ESCAPE] = true;
+  valid[BYTE_ESCAPE] = true;
+  valid[SHORT_ESCAPE] = true;
+  valid[LONG_ESCAPE] = true;
   valid[INVALID_ESCAPE] = true;
   valid[INCOMPLETE_ESCAPE] = true;
   for (unsigned i = 0; i < COUNT(cases); i++) {

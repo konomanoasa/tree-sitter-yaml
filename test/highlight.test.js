@@ -183,6 +183,21 @@ const grammar = grammars[0];
 
 const finalCaptureCases = [
   {
+    name: "Hex escapes end at the required digit count",
+    source: '"\\x41\\u0041\\U00000041a"',
+    captures: [
+      [0, 1, "punctuation.delimiter"],
+      [1, 3, "string.escape"],
+      [3, 5, "string.escape"],
+      [5, 7, "string.escape"],
+      [7, 11, "string.escape"],
+      [11, 13, "string.escape"],
+      [13, 21, "string.escape"],
+      [21, 22, "string"],
+      [22, 23, "punctuation.delimiter"],
+    ],
+  },
+  {
     name: "Extra plain content preserves the following key capture",
     source: 'name: "foo" bar\nnext: value',
     captures: [

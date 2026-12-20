@@ -14,6 +14,32 @@ const overlongTaggedKey = `!\n${tagPrefix}${"a".repeat(implicitKeyCharacterLimit
 const indentationWidth = 128;
 const indentedCollection = `${" ".repeat(indentationWidth)}[a]`;
 
+test("yaml: deleting and restoring a hex digit updates escape boundaries", () => {
+  for (const { source, byte, begin, reason } of [
+    { source: '"\\x41Z"', byte: 4, begin: 1, reason: "invalid_escape" },
+    { source: '"\\U00000041Z"', byte: 10, begin: 1, reason: "invalid_escape" },
+    { source: "!a%41Z x", byte: 4, begin: 2, reason: "invalid_uri_escape" },
+  ]) {
+    const remove = { byte, deleteBytes: 1, insert: "" };
+    const broken = assertIncrementalEqualsFresh(
+      source,
+      [remove],
+      applyEdits(source, [remove]),
+    );
+    assert.deepEqual(issues(broken), [["invalid_syntax", reason, begin, byte]]);
+    const fixed = assertIncrementalEqualsFresh(
+      source,
+      [remove, { byte, deleteBytes: 0, insert: "1" }],
+      source,
+    );
+    assert.deepEqual(issues(fixed), []);
+    assert.equal(
+      fixed.find(({ kind }) => kind === "escape_hex_digits").end,
+      byte + 1,
+    );
+  }
+});
+
 test("yaml: damaging and repairing values preserves surrounding structure", () => {
   for (const { keepsFollowingPairs, values } of [
     {
@@ -29,7 +55,7 @@ test("yaml: damaging and repairing values preserves surrounding structure", () =
       values: [
         ["mismatched closing", "[x]", "[x}", "missing_flow_sequence_close"],
         ["escape", '"x"', '"\\q"', "invalid_escape"],
-        ["Unicode escape", '"x"', '"\\u12"', "invalid_escape"],
+        ["Unicode escape", '"\\u0041"', '"\\u004"', "invalid_escape"],
         ["anchor", "&a x", "&", "missing_anchor_name"],
         ["alias", "*a", "*", "missing_alias_name"],
         ["tag", "!<tag> x", "!<tag", "missing_verbatim_tag_close"],
@@ -289,6 +315,14 @@ const histories = [
       },
     ],
   ]),
+  [
+    "split and rejoin a control character run with a forbidden BOM",
+    "a\x01\x02b",
+    [
+      { byte: 2, deleteBytes: 0, insert: "\ufeff" },
+      { byte: 2, deleteBytes: 3, insert: "" },
+    ],
+  ],
   [
     "insert and remove a forbidden BOM inside a damaged block header",
     "|ab\n x",

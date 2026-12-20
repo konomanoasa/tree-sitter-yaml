@@ -336,6 +336,29 @@ A BOM within a comment is forbidden
 0:6 - 0:7       comment_text `b`
 
 ==================
+Each BOM between control character runs in a comment has its own issue
+:cst
+==================
+#﻿﻿
+---
+
+0:0  - 0:11   stream
+0:0  - 0:11     comment
+0:0  - 0:1        comment_marker `#`
+0:1  - 0:3        issue: syntax_issue
+0:1  - 0:3          invalid_syntax
+0:1  - 0:3            invalid_character ``
+0:3  - 0:6        issue: syntax_issue
+0:3  - 0:6          invalid_syntax
+0:3  - 0:6            invalid_character `﻿`
+0:6  - 0:9        issue: syntax_issue
+0:6  - 0:9          invalid_syntax
+0:6  - 0:9            invalid_character `﻿`
+0:9  - 0:11       issue: syntax_issue
+0:9  - 0:11         invalid_syntax
+0:9  - 0:11           invalid_character ``
+
+==================
 An adjacent comment reports the absent separation
 :cst
 ==================

@@ -42,7 +42,9 @@ A local tag retains URI escapes and quoted content
 0:0  - 0:1            handle: primary_tag_handle `!`
 0:1  - 0:12           suffix: tag_suffix
 0:1  - 0:6              tag_suffix_text `local`
-0:6  - 0:9              uri_escape `%20`
+0:6  - 0:9              uri_escape
+0:6  - 0:7                escape_prefix `%`
+0:7  - 0:9                digits: escape_hex_digits `20`
 0:9  - 0:12             tag_suffix_text `tag`
 0:12 - 0:13         separation ` `
 0:13 - 0:20         content: single_quoted_scalar

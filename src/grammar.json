@@ -445,6 +445,10 @@
                 "name": "yaml_version_text"
               },
               {
+                "type": "SYMBOL",
+                "name": "yaml_version_dot"
+              },
+              {
                 "type": "CHOICE",
                 "members": [
                   {
@@ -6077,6 +6081,123 @@
         }
       ]
     },
+    "quoted_escape": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_simple_escape"
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_byte_escape"
+              },
+              "named": true,
+              "value": "escape_prefix"
+            },
+            {
+              "type": "FIELD",
+              "name": "digits",
+              "content": {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_byte_digits"
+                },
+                "named": true,
+                "value": "escape_hex_digits"
+              }
+            }
+          ]
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_short_escape"
+              },
+              "named": true,
+              "value": "escape_prefix"
+            },
+            {
+              "type": "FIELD",
+              "name": "digits",
+              "content": {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_short_digits"
+                },
+                "named": true,
+                "value": "escape_hex_digits"
+              }
+            }
+          ]
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_long_escape"
+              },
+              "named": true,
+              "value": "escape_prefix"
+            },
+            {
+              "type": "FIELD",
+              "name": "digits",
+              "content": {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_long_digits"
+                },
+                "named": true,
+                "value": "escape_hex_digits"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "uri_escape": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_uri_escape_prefix"
+          },
+          "named": true,
+          "value": "escape_prefix"
+        },
+        {
+          "type": "FIELD",
+          "name": "digits",
+          "content": {
+            "type": "ALIAS",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_byte_digits"
+            },
+            "named": true,
+            "value": "escape_hex_digits"
+          }
+        }
+      ]
+    },
     "line_continuation": {
       "type": "PREC_RIGHT",
       "value": 0,
@@ -9988,7 +10109,31 @@
     },
     {
       "type": "SYMBOL",
-      "name": "quoted_escape"
+      "name": "_simple_escape"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_byte_escape"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_short_escape"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_long_escape"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_byte_digits"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_short_digits"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_long_digits"
     },
     {
       "type": "SYMBOL",
@@ -10288,7 +10433,7 @@
     },
     {
       "type": "SYMBOL",
-      "name": "uri_escape"
+      "name": "_uri_escape_prefix"
     },
     {
       "type": "SYMBOL",
@@ -10329,6 +10474,10 @@
     {
       "type": "SYMBOL",
       "name": "yaml_version_text"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "yaml_version_dot"
     },
     {
       "type": "SYMBOL",

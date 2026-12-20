@@ -14,10 +14,12 @@
 ] @punctuation.delimiter
 
 [
-  (quoted_escape)
+  (quoted_escape
+    !digits)
+  (escape_prefix)
+  (escape_hex_digits)
   (escaped_quote)
   (escape_indicator)
-  (uri_escape)
 ] @string.escape
 
 [
@@ -38,6 +40,7 @@
 
 [
   (yaml_version_text)
+  (yaml_version_dot)
   (indentation_indicator)
 ] @number
 
