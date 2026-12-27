@@ -443,6 +443,7 @@ static void test_all_state_fields_survive_restoration(void) {
     .outdenting = true,
     .flow = UINT32_MAX,
     .column = UINT32_MAX,
+    .unindented = UINT32_MAX,
     .mode = DIRECTIVE_PREFIX,
     .line = true,
     .prefix = true,
@@ -473,7 +474,7 @@ static void test_all_state_fields_survive_restoration(void) {
     .block_empty = true,
     .block_prefix = true,
     .block_layout_lines = UINT32_MAX,
-    .block_marker_eof = true,
+    .marker_eof = true,
     .boundary = DOCUMENT_END_LINE,
     .boundary_checked = true,
     .document_started = true,
@@ -522,6 +523,7 @@ static void test_all_state_fields_survive_restoration(void) {
     restored.block_indent == original.block_indent
   );
   assert(restored.flow == original.flow && restored.column == original.column);
+  assert(restored.unindented == original.unindented);
   assert(
     restored.line_indent == original.line_indent &&
     restored.line_head == original.line_head
@@ -543,7 +545,7 @@ static void test_all_state_fields_survive_restoration(void) {
   assert(restored.prefix_eof == (PREFIX_INDENTATION | PREFIX_TAB));
   assert(restored.provisional_indent == original.provisional_indent);
   assert(restored.block_layout_lines == original.block_layout_lines);
-  assert(restored.block_marker_eof && restored.first_pair);
+  assert(restored.marker_eof && restored.first_pair);
   assert(restored.document_start_line);
   assert(restored.key_state == BLOCK_KEY_ENDED && restored.colon_line_only);
   assert(
@@ -595,7 +597,7 @@ static void test_all_state_fields_survive_restoration(void) {
   assert(restored.mode == NORMAL && restored.line && restored.separated);
   assert(!restored.properties_ready && !restored.directive_handle);
   assert(!restored.quote_line_empty);
-  assert(restored.block_layout_lines == 0 && !restored.block_marker_eof);
+  assert(restored.block_layout_lines == 0 && !restored.marker_eof);
   assert(!restored.eof_continuation && !restored.block_eof);
   assert(!restored.property_keys);
   assert(!restored.boundary_pending && !restored.prefix_eof);
@@ -662,6 +664,63 @@ test_integer_boundaries_survive_restoration_and_reject_truncation(void) {
   assert(
     restored.provisional_indent == -2 && restored.line && restored.separated
   );
+}
+
+static void
+test_mapping_context_does_not_depend_on_whether_a_pair_may_start(void) {
+  enum { MAX_SOURCE_CHARACTERS = 3 };
+  const struct {
+    const char *source;
+    enum Token token;
+    bool prefix_invalid;
+  } cases[] = {
+    {"- a", UNEXPECTED_COLLECTION_CONTENT_START, false},
+    {"  a", LINE_PREFIX_START, true},
+  };
+  for (unsigned i = 0; i < COUNT(cases); i++) {
+    int32_t source[MAX_SOURCE_CHARACTERS];
+    const size_t length = strlen(cases[i].source);
+    assert(length <= MAX_SOURCE_CHARACTERS);
+    for (size_t j = 0; j < length; j++) source[j] = cases[i].source[j];
+    for (unsigned pair_start = 0; pair_start < 2; pair_start++) {
+      Scanner scanner = {.indent = 0, .line = true, .boundary_checked = true};
+      bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
+      valid[MAPPING_END] = true;
+      valid[UNEXPECTED_COLLECTION_CONTENT_START] = true;
+      valid[PAIR_START] = pair_start != 0;
+      const enum Token tokens[] = {LINE_CONTEXT, cases[i].token};
+      for (unsigned j = 0; j < COUNT(tokens); j++) {
+        Input value = input(source, (uint32_t)length);
+        assert(
+          tree_sitter_yaml_external_scanner_scan(&scanner, &value.lexer, valid)
+        );
+        assert(value.lexer.result_symbol == tokens[j] && value.marked == 0);
+      }
+      assert(scanner.prefix_invalid == cases[i].prefix_invalid);
+    }
+  }
+}
+
+static void test_text_after_a_node_does_not_change_the_state_inside_it(void) {
+  const int32_t source[] = {'[', 'a', ']', '\n'};
+  char states[2][TREE_SITTER_SERIALIZATION_BUFFER_SIZE];
+  unsigned sizes[2];
+  for (unsigned breaks = 0; breaks < 2; breaks++) {
+    Scanner scanner = {.boundary_checked = true, .provisional_indent = -2};
+    const enum Token tokens[] = {FLOW_SEQUENCE_START, FLOW_SEQUENCE_OPEN};
+    for (unsigned i = 0; i < COUNT(tokens); i++) {
+      bool valid[TOKEN_COUNT] = {LAYOUT_TOKENS};
+      valid[tokens[i]] = true;
+      Input value = input(source, 3 + breaks);
+      assert(
+        tree_sitter_yaml_external_scanner_scan(&scanner, &value.lexer, valid)
+      );
+      assert(value.lexer.result_symbol == tokens[i] && value.marked == i);
+    }
+    sizes[breaks] =
+      tree_sitter_yaml_external_scanner_serialize(&scanner, states[breaks]);
+  }
+  assert(sizes[0] == sizes[1] && !memcmp(states[0], states[1], sizes[0]));
 }
 
 static void test_unicode_escape_boundaries_preserve_tokens_and_ranges(void) {
@@ -741,7 +800,7 @@ static void test_scalar_endings_converge_after_different_indentation(void) {
         .block_leading = histories[history].layout_flags,
         .block_empty = histories[history].layout_flags,
         .block_layout_lines = histories[history].layout_lines,
-        .block_marker_eof = histories[history].layout_flags,
+        .marker_eof = histories[history].layout_flags,
         .boundary = cases[i].boundary ? DOCUMENT_START_LINE : NO_BOUNDARY,
         .boundary_checked = true,
         .eof_continuation = true,
@@ -1081,6 +1140,8 @@ int main(void) {
   test_deep_mismatched_key_lookahead_releases_its_storage();
   test_all_state_fields_survive_restoration();
   test_integer_boundaries_survive_restoration_and_reject_truncation();
+  test_mapping_context_does_not_depend_on_whether_a_pair_may_start();
+  test_text_after_a_node_does_not_change_the_state_inside_it();
   test_unicode_escape_boundaries_preserve_tokens_and_ranges();
   test_scalar_endings_converge_after_different_indentation();
   test_completed_block_value_contexts_serialize_identically();

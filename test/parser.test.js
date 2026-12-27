@@ -939,6 +939,47 @@ test("yaml: shallow tab lines require indentation before more document content",
   }
 });
 
+test("yaml: a shallow tab line bounds the spaces of the empty lines before it", () => {
+  const before = "a: |\n   \n";
+  const extra = [6, 8];
+  const tab = before.length;
+  for (const { lines, outcome, texts } of [
+    { lines: "\tx\n  y\n", outcome: "invalid_syntax", texts: ["\tx", " y"] },
+    { lines: "\t\nb", outcome: "invalid_syntax", texts: ["\t"] },
+    { lines: "\t\n-", outcome: "incomplete_syntax", texts: ["\t"] },
+  ]) {
+    const source = before + lines;
+    const nodes = parse(source);
+    assert.deepEqual(
+      issues(nodes).slice(0, 2),
+      [
+        [outcome, "invalid_indentation", ...extra],
+        [outcome, "missing_indentation", tab, tab],
+      ],
+      source,
+    );
+    const scalar = nodes.findIndex(({ kind }) => kind === "literal_scalar");
+    assert.deepEqual(
+      nodes
+        .filter(
+          ({ kind, parent }) =>
+            kind === "scalar_text" && nodes[parent].parent === scalar,
+        )
+        .map(({ start, end }) => source.slice(start, end)),
+      texts,
+      source,
+    );
+  }
+  for (const source of [
+    `${before}\t\n`,
+    `${before}\t\n---\n`,
+    `${before}\t#c\n #c\n...\n`,
+    "|\n \n---\t\n",
+  ]) {
+    assert.deepEqual(issues(parse(source)), [], source);
+  }
+});
+
 test("yaml: shallow tab lines preserve percent content in a root block scalar", () => {
   for (const style of ["|", ">", "|3", ">3-"]) {
     for (const newline of ["\n", "\r", "\r\n"]) {
@@ -1383,6 +1424,52 @@ test("yaml: tabs before stream character issues follow the next document content
   }
 });
 
+test("yaml: stream character issues and tabs do not indent the collections on their line", () => {
+  for (const { before, reason } of [
+    { before: Buffer.from([1]), reason: "invalid_character" },
+    { before: Buffer.from([0xff, 0xfe]), reason: "invalid_encoding" },
+    { before: Buffer.from("\t\t"), reason: "tab_in_indentation" },
+  ]) {
+    for (const { content, collections } of [
+      {
+        content: "a:\n b: c\nd: e",
+        collections: [
+          ["block_mapping", 0, 13],
+          ["block_mapping", 4, 9],
+        ],
+      },
+      {
+        content: "- - a\n  - b\n- c",
+        collections: [
+          ["block_sequence", 0, 15],
+          ["block_sequence", 2, 12],
+        ],
+      },
+    ]) {
+      const source = Buffer.concat([before, Buffer.from(content)]);
+      const nodes = parse(source);
+      assert.deepEqual(
+        issues(nodes),
+        [["invalid_syntax", reason, 0, before.length]],
+        content,
+      );
+      assert.deepEqual(
+        nodes
+          .filter(({ kind }) =>
+            ["block_mapping", "block_sequence"].includes(kind),
+          )
+          .map(({ kind, start, end }) => [
+            kind,
+            start - before.length,
+            end - before.length,
+          ]),
+        collections,
+        content,
+      );
+    }
+  }
+});
+
 test("yaml: only collections on the document marker line are compact", () => {
   for (const content of ["a: b", "- a"]) {
     assert.deepEqual(issues(parse(`--- ${content}`)), [
@@ -1402,6 +1489,36 @@ test("yaml: only collections on the document marker line are compact", () => {
   }
 });
 
+test("yaml: tabs do not indent a pair, with or without its colon", () => {
+  const before = 'a: "b"\n ';
+  const tab = before.length;
+  const indentation = [
+    ["invalid_syntax", "invalid_indentation", tab - 1, tab],
+    ["invalid_syntax", "tab_in_indentation", tab, tab + 1],
+  ];
+  for (const key of ["x", '"x"', "&p x", "&p", "*x", "[x]"]) {
+    const source = `${before}\t${key}`;
+    assert.deepEqual(issues(parse(`${source} : v`)), indentation, source);
+    assert.deepEqual(
+      issues(parse(`${source}\nc: d`)),
+      [
+        ...indentation,
+        [
+          "invalid_syntax",
+          "missing_value_indicator",
+          source.length,
+          source.length,
+        ],
+      ],
+      source,
+    );
+  }
+  assert.deepEqual(issues(parse('- "b"\n \tx\n')), [
+    ["invalid_syntax", "invalid_indentation", 6, 7],
+    ["invalid_syntax", "unexpected_collection_content", 8, 9],
+  ]);
+});
+
 test("yaml: compact block collections retain their indentation and reject tabs", () => {
   for (const [prefix, owner] of [
     ["-", "block_sequence_entry"],
@@ -1409,19 +1526,20 @@ test("yaml: compact block collections retain their indentation and reject tabs",
     ["? key\n:", "block_mapping_pair"],
   ]) {
     for (const content of ["- value", "key: value"]) {
-      for (const { spacing, ranges } of [
-        { spacing: " ", ranges: [] },
-        { spacing: "\t", ranges: [[0, 1]] },
-        { spacing: " \t\t ", ranges: [[1, 3]] },
+      for (const { spacing, next, ranges } of [
+        { spacing: " ", next: "  ", ranges: [] },
+        { spacing: "\t", next: " ", ranges: [[0, 1]] },
+        { spacing: " \t\t ", next: "  ", ranges: [[1, 3]] },
         {
           spacing: "\t \t",
+          next: " ",
           ranges: [
             [0, 1],
             [2, 3],
           ],
         },
       ]) {
-        const source = `${prefix}${spacing}${content}`;
+        const source = `${prefix}${spacing}${content}\n${next}${content}`;
         const nodes = parse(source);
         const expected = ranges.map(([start, end]) => [
           "invalid_syntax",
@@ -1436,6 +1554,12 @@ test("yaml: compact block collections retain their indentation and reject tabs",
         );
         assert.equal(indentation.end, prefix.length + spacing.length, source);
         assert.equal(nodes[indentation.parent].kind, owner, source);
+        const collection = nodes.find(
+          ({ kind, start }) =>
+            ["block_mapping", "block_sequence"].includes(kind) &&
+            start === indentation.end,
+        );
+        assert.equal(collection.end, source.length, source);
       }
     }
     for (const content of [
@@ -1733,13 +1857,21 @@ test("yaml: missing colons after block key comments occur at the recovery bounda
     prefix.indexOf("!t"),
     prefix.length,
   ];
-  for (const layout of ["#c", "#c\n", "#c\n \t", "#c\n\n  # more"]) {
+  for (const [layout, damage] of [
+    ["#c", []],
+    ["#c\n", []],
+    ["#c\n \t", []],
+    ["#c\n\n  # more", []],
+    ["#\x01", [["invalid_syntax", "invalid_character", 31, 32]]],
+    ["#c\x01\n", [["invalid_syntax", "invalid_character", 32, 33]]],
+  ]) {
     const source = prefix + layout;
     const nodes = parse(source);
     assert.deepEqual(
       issues(nodes),
       [
         keyIssue,
+        ...damage,
         [
           "incomplete_syntax",
           "missing_value_indicator",
@@ -1749,7 +1881,11 @@ test("yaml: missing colons after block key comments occur at the recovery bounda
       ],
       source,
     );
-    assert.deepEqual(issues(parse(`${source}\n  : value`)), [keyIssue], source);
+    assert.deepEqual(
+      issues(parse(`${source}\n  : value`)),
+      [keyIssue, ...damage],
+      source,
+    );
   }
   const layout = "#c\n\n";
   const boundary = prefix.length + layout.length;
@@ -1800,21 +1936,50 @@ test("yaml: comment recovery retains explicit and collection keys and plain key 
     assert.equal(key.parent, indicator.parent);
     assert.equal(comment.parent, indicator.parent);
   }
-  for (const content of ["- a", "a: b"]) {
-    const source = `?\n!t\n ${content}\n#c\n: value`;
+  for (const { content, compact } of [
+    { content: "\n - a", compact: false },
+    { content: "\n ? a", compact: false },
+    { content: "\n a: b", compact: false },
+    { content: "\n : b", compact: false },
+    { content: " - a", compact: true },
+    { content: " ? a", compact: true },
+  ]) {
+    const source = `?\n!t${content}\n#c\n: value`;
+    const colon = source.lastIndexOf(":");
     const nodes = parse(source);
-    assert.deepEqual(issues(nodes), [
-      ["invalid_syntax", "invalid_implicit_key", 2, source.lastIndexOf(":")],
-    ]);
+    assert.deepEqual(
+      issues(nodes),
+      [
+        ["invalid_syntax", "invalid_implicit_key", 2, colon],
+        ...(compact
+          ? [["invalid_syntax", "invalid_compact_collection", 5, colon]]
+          : []),
+      ],
+      source,
+    );
     const indicator = nodes.find(
-      ({ kind, start }) =>
-        kind === "value_indicator" && start === source.lastIndexOf(":"),
+      ({ kind, start }) => kind === "value_indicator" && start === colon,
     );
     const pair = nodes[indicator.parent];
     assert.deepEqual(
       [pair.kind, pair.start, pair.end],
       ["block_mapping_pair", 2, source.length],
     );
+  }
+});
+
+test("yaml: an indicator at EOF after the properties of a key can still start that key", () => {
+  for (const indicator of ["-", "?"]) {
+    const source = `k: 1\n!t ${indicator}`;
+    assert.deepEqual(
+      issues(parse(source)),
+      [
+        ["incomplete_syntax", "invalid_compact_collection", 8, 9],
+        ["incomplete_syntax", "missing_value_indicator", 9, 9],
+      ],
+      source,
+    );
+    assert.deepEqual(issues(parse(`${source}a: b`)), [], source);
   }
 });
 
@@ -2947,15 +3112,6 @@ test("yaml: EOF reclassification removes individual issues even when other viola
       completed: [["invalid_syntax", "invalid_implicit_key", 5, 11]],
     },
     {
-      source: "k: 1\n!t\n  :",
-      completion: "x: v\n: w",
-      expected: [
-        ["incomplete_syntax", "missing_value_indicator", 7, 7],
-        ["incomplete_syntax", "invalid_indentation", 8, 10],
-      ],
-      completed: [["invalid_syntax", "invalid_implicit_key", 5, 16]],
-    },
-    {
       source: "#c\n[\n]:",
       completion: "x",
       expected: [
@@ -3075,6 +3231,39 @@ test("yaml: EOF reclassification removes individual issues even when other viola
       completed: [
         ["invalid_syntax", "invalid_indentation", 10, 11],
         ["incomplete_syntax", "missing_value_indicator", 13, 13],
+      ],
+    },
+    {
+      source: '    "\n": "\n    d"',
+      completion: ":",
+      expected: [
+        ["invalid_syntax", "invalid_implicit_key", 4, 7],
+        ["invalid_syntax", "missing_indentation", 6, 6],
+        ["incomplete_syntax", "missing_indentation", 15, 15],
+      ],
+      completed: [
+        ["invalid_syntax", "invalid_implicit_key", 4, 7],
+        ["invalid_syntax", "missing_indentation", 6, 6],
+        ["incomplete_syntax", "invalid_compact_collection", 9, 18],
+        ["incomplete_syntax", "invalid_implicit_key", 9, 17],
+      ],
+    },
+    {
+      source: "    [x,\n]: ![\n    \td]",
+      completion: ":",
+      expected: [
+        ["invalid_syntax", "invalid_implicit_key", 4, 9],
+        ["invalid_syntax", "missing_indentation", 8, 8],
+        ["invalid_syntax", "missing_separation", 12, 12],
+        ["incomplete_syntax", "tab_in_indentation", 18, 19],
+        ["incomplete_syntax", "missing_indentation", 19, 19],
+      ],
+      completed: [
+        ["invalid_syntax", "invalid_implicit_key", 4, 9],
+        ["invalid_syntax", "missing_indentation", 8, 8],
+        ["incomplete_syntax", "invalid_compact_collection", 11, 22],
+        ["incomplete_syntax", "invalid_implicit_key", 11, 21],
+        ["invalid_syntax", "missing_separation", 12, 12],
       ],
     },
     {
@@ -3205,11 +3394,12 @@ test("yaml: EOF reclassification removes individual issues even when other viola
       completion: "x",
       expected: [
         ["invalid_syntax", "invalid_indentation", 5, 6],
-        ["incomplete_syntax", "tab_in_indentation", 6, 7],
+        ["invalid_syntax", "tab_in_indentation", 6, 7],
         ["incomplete_syntax", "unexpected_collection_content", 7, 8],
       ],
       completed: [
         ["invalid_syntax", "invalid_indentation", 5, 6],
+        ["invalid_syntax", "tab_in_indentation", 6, 7],
         ["incomplete_syntax", "missing_value_indicator", 9, 9],
       ],
     },

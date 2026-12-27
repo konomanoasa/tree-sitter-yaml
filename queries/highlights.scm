@@ -62,6 +62,7 @@
   (secondary_tag_handle)
   (tag_handle_open)
   (tag_handle_close)
+  (tag_indicator)
   (verbatim_tag_open)
   (verbatim_tag_close)
   (non_specific_tag)

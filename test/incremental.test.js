@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import language from "@konomanoasa/tree-sitter-yaml";
+import Parser from "tree-sitter";
 import { implicitKeyCharacterLimit, issues } from "./support/cst.js";
 import {
   applyEdits,
@@ -513,7 +515,7 @@ const histories = [
       ];
     },
   ),
-  ...["a: b", "- a"].map((source) => [
+  ...["a: b\nc: d", "- - a\n  - b"].map((source) => [
     `replace stream character issues with a document marker before ${JSON.stringify(source)}`,
     source,
     [
@@ -1461,6 +1463,64 @@ test("yaml: directive argument edits restore their structure and EOF outcomes", 
     }
   }
 });
+
+function snapshot(node) {
+  const children = node.children.map((child, index) => [
+    node.fieldNameForChild(index),
+    snapshot(child),
+  ]);
+  return [node.type, node.startIndex, node.endIndex, children];
+}
+
+const undecodable = String.fromCharCode(0xd800);
+for (const { name, source } of [
+  {
+    name: "decoding failures after quoted escape prefixes",
+    source: (count) => `"${`\\x4${undecodable}t `.repeat(count)}"`,
+  },
+  {
+    name: "decoding failures after URI escape prefixes",
+    source: (count) => `%TAG !x! ${`%${undecodable}t`.repeat(count)}`,
+  },
+  {
+    name: "unexpected content after mapping pairs",
+    source: (count) => `${"a: b\n".repeat(count)}  c:\n v\n-`,
+  },
+]) {
+  test(`yaml: ${name} keep their tree and fields when a stopped parse is resumed`, () => {
+    const maximumCount = 50;
+    const parser = new Parser();
+    parser.setLanguage(language);
+    let stops = 0;
+    for (let count = 1; count <= maximumCount; count++) {
+      const initial = source(count);
+      const next = `${initial}\n# c`;
+      const fresh = snapshot(parser.parse(initial).rootNode);
+      const freshNext = snapshot(parser.parse(next).rootNode);
+      for (let stop = 0; ; stop++) {
+        let callbacks = 0;
+        const progressCallback = () => callbacks++ === stop;
+        if (parser.parse(initial, null, { progressCallback }) !== null) break;
+        stops++;
+        const stage = `count ${count}, stop ${stop}`;
+        const resumed = parser.parse(initial);
+        assert.deepEqual(snapshot(resumed.rootNode), fresh, stage);
+        const end = resumed.rootNode.endPosition;
+        resumed.edit({
+          startIndex: initial.length,
+          oldEndIndex: initial.length,
+          newEndIndex: next.length,
+          startPosition: end,
+          oldEndPosition: end,
+          newEndPosition: { row: end.row + 1, column: "# c".length },
+        });
+        const reused = parser.parse(next, resumed);
+        assert.deepEqual(snapshot(reused.rootNode), freshNext, stage);
+      }
+    }
+    assert.ok(stops > 0, "no parse was stopped");
+  });
+}
 
 test("yaml: fixed-seed generated histories preserve CLI edit handling and issue ranges", () => {
   const seed = 0x79616d6c;

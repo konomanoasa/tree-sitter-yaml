@@ -28,6 +28,7 @@ enum Mode {
   HANDLE_BODY,
   SUFFIX_BEGIN,
   SUFFIX_BODY,
+  VERBATIM_OPEN,
   URI_BEGIN,
   URI_BODY,
   VERBATIM_CLOSE,
@@ -82,7 +83,7 @@ enum Boundary {
   F(block_leading) \
   F(block_empty) \
   F(block_prefix) \
-  F(block_marker_eof) \
+  F(marker_eof) \
   F(boundary_checked) \
   F(document_started) \
   F(document_start_line) \
@@ -103,6 +104,7 @@ enum Boundary {
   F(uint32_t, flow, 4, 0) \
   F(uint8_t, mode, 1, 0) \
   F(uint32_t, column, 4, 0) \
+  F(uint32_t, unindented, 4, 0) \
   F(uint32_t, line_indent, 4, 0) \
   F(int32_t, line_head, 4, 0) \
   F(uint8_t, key_state, 1, 0) \
@@ -212,12 +214,6 @@ static int64_t outdent_boundary(const Scanner *s) {
 static int64_t content_indent(const Scanner *s) {
   int64_t boundary = outdent_boundary(s);
   return s->indent > boundary ? s->indent : boundary;
-}
-static bool indicator_line(const Scanner *s, int32_t indicator) {
-  return s->line &&
-    s->line_indent == s->indent &&
-    s->line_indent > outdent_boundary(s) &&
-    s->line_head == indicator;
 }
 static bool eof_pending(const Scanner *s) {
   return s->eof_continuation || s->boundary_pending;
@@ -444,9 +440,6 @@ emit_structure(Scanner *s, TSLexer *l, const bool *valid, enum Token token) {
     case MAPPING_IN_MAPPING_END:
     case MAPPING_IN_SEQUENCE_END:
     case MAPPING_IN_SHARED_END:
-      s->first_pair = false;
-      s->colon_line_only = true;
-      break;
     case SEQUENCE_END:
     case SEQUENCE_IN_MAPPING_END:
     case SEQUENCE_IN_SEQUENCE_END:
@@ -469,6 +462,12 @@ static bool emit_first(
     if (valid[tokens[i]]) return emit_structure(s, l, valid, tokens[i]);
   return false;
 }
+static bool
+any_valid(const bool *valid, const enum Token *tokens, size_t count) {
+  for (size_t i = 0; i < count; i++)
+    if (valid[tokens[i]]) return true;
+  return false;
+}
 static const enum Token mapping_endings[] = {
   MAPPING_END,
   MAPPING_IN_MAPPING_END,
@@ -481,6 +480,13 @@ static const enum Token sequence_endings[] = {
   SEQUENCE_IN_SEQUENCE_END,
   SEQUENCE_IN_SHARED_END
 };
+// Between members, also where a repetition ends and no member may start.
+static bool in_mapping(const bool *valid) {
+  return any_valid(valid, mapping_endings, COUNT(mapping_endings));
+}
+static bool in_sequence(const bool *valid) {
+  return any_valid(valid, sequence_endings, COUNT(sequence_endings));
+}
 static bool end_collection(Scanner *s, TSLexer *l, const bool *valid) {
   return emit_first(s, l, valid, mapping_endings, COUNT(mapping_endings)) ||
     emit_first(s, l, valid, sequence_endings, COUNT(sequence_endings));
@@ -489,19 +495,11 @@ static bool restore_indent(Scanner *s, TSLexer *l, const bool *valid) {
   static const enum Token restorations[] = {DEDENT, RESTORE_INDENT};
   return emit_first(s, l, valid, restorations, COUNT(restorations));
 }
-static bool
-any_valid(const bool *valid, const enum Token *tokens, size_t count) {
-  for (size_t i = 0; i < count; i++)
-    if (valid[tokens[i]]) return true;
-  return false;
-}
 static bool start_plain(Scanner *s, TSLexer *l, const bool *valid) {
   if (!valid[PLAIN_START]) return false;
-  s->eof_continuation = false;
   if (!s->flow) s->colon_line_only = false;
   s->mode = PLAIN;
   s->first = true;
-  s->json = false;
   return emit(l, valid, PLAIN_START);
 }
 static bool scan_invalid_character(TSLexer *l, const bool *valid, bool quoted) {
@@ -566,7 +564,7 @@ static enum Boundary document_marker(TSLexer *l) {
 static bool stream_boundary(Scanner *s, TSLexer *l) {
   int32_t first = l->lookahead;
   if ((!s->flow && first == 0xfeff) || document_marker(l)) return true;
-  s->block_marker_eof = (first == '-' || first == '.') && l->eof(l);
+  s->marker_eof = (first == '-' || first == '.') && l->eof(l);
   return false;
 }
 static enum Boundary line_boundary(const Scanner *s, TSLexer *l) {
@@ -674,11 +672,6 @@ static void skip_layout(TSLexer *l) {
     skip_line(l);
   }
 }
-static bool block_key_colon(const Scanner *s, TSLexer *l) {
-  return l->lookahead == ':' &&
-    (!s->line ||
-      (l->get_column(l) == s->indent && s->indent > outdent_boundary(s)));
-}
 static bool scan_key_end(Scanner *s, TSLexer *l, const bool *valid) {
   if (!s->line && blank(l->lookahead)) return scan_separation(l, valid);
   unsigned age = end_key(s);
@@ -693,9 +686,9 @@ static bool scan_key_end(Scanner *s, TSLexer *l, const bool *valid) {
       colon_eof = !s->json && l->eof(l);
     }
     if (!colon) return emit(l, valid, FLOW_NODE_END);
-  } else if (key_invalid && !s->flow && block_key_colon(s, l)) {
+  } else if (key_invalid && s->first_pair && l->lookahead == ':') {
     step(l);
-    colon_eof = s->first_pair && l->eof(l);
+    colon_eof = l->eof(l);
   }
   if (!s->flow) {
     s->key_state = s->line ? BLOCK_KEY_ENDED : KEY_ENDED;
@@ -844,7 +837,6 @@ key_colon_follows(TSLexer *l, enum Token content, bool *unfinished) {
       bool indicator = step_boundary(l, flows.depth > 0);
       if (!flows.depth && indicator) {
         colon = true;
-        if (unfinished) *unfinished = l->eof(l);
         break;
       }
       if (!flows.depth && complete) break;
@@ -867,6 +859,7 @@ key_colon_follows(TSLexer *l, enum Token content, bool *unfinished) {
     separated = space(c);
     step(l);
   }
+  if (unfinished) *unfinished = l->eof(l);
   if (flows.closings != flows.initial) ts_free(flows.closings);
   return colon;
 }
@@ -913,21 +906,22 @@ property_content_start(Scanner *s, TSLexer *l, const bool *valid) {
     return PROPERTY_ALIAS_START;
   }
   if (!s->flow) {
-    enum Token kind = classify_block_start(s, l);
-    if (
-      s->line &&
-      valid[BLOCK_KEY_CONTENT_START] &&
-      (block_collection(kind) || kind == LITERAL_START || kind == FOLDED_START)
-    )
-      return BLOCK_KEY_CONTENT_START;
-    if (
-      !s->line &&
-      valid[PROPERTY_COMPACT_START] &&
-      (kind == SEQUENCE_START ||
-        (kind == MAPPING_START && valid[BLOCK_PROPERTY_CONTENT_START]))
-    )
-      return s->block_eof ? UNFINISHED_INVALID_PROPERTY_COLLECTION_START
-                          : PROPERTY_COMPACT_START;
+    bool key = valid[BLOCK_KEY_CONTENT_START];
+    bool collection, unfinished;
+    if (key && !s->line) {
+      collection =
+        (l->lookahead == '-' || l->lookahead == '?') && step_boundary(l, false);
+      unfinished = l->eof(l);
+    } else {
+      enum Token kind = classify_block_start(s, l);
+      collection = block_collection(kind);
+      unfinished = s->block_eof;
+      if (key && (collection || kind == LITERAL_START || kind == FOLDED_START))
+        return BLOCK_KEY_CONTENT_START;
+    }
+    if (!s->line && collection && valid[PROPERTY_COMPACT_START])
+      return unfinished ? UNFINISHED_INVALID_PROPERTY_COLLECTION_START
+                        : PROPERTY_COMPACT_START;
   }
   return valid[BLOCK_PROPERTY_CONTENT_START] ? BLOCK_PROPERTY_CONTENT_START
                                              : PROPERTY_CONTENT_START;
@@ -1067,6 +1061,10 @@ static bool scan_handle(Scanner *s, TSLexer *l, const bool *valid) {
 }
 
 static bool scan_tag_boundary(Scanner *s, TSLexer *l, const bool *valid) {
+  if (s->mode == VERBATIM_OPEN) {
+    s->mode = URI_BEGIN;
+    return take(l, valid, VERBATIM_TAG_OPEN);
+  }
   if (s->mode == URI_BEGIN) {
     if (uri_boundary(l, false, false)) {
       s->mode = VERBATIM_CLOSE;
@@ -1237,7 +1235,6 @@ static bool
 scan_directive_handle(Scanner *s, TSLexer *l, const bool *valid, bool end) {
   if (scan_invalid_character(l, valid, false)) return true;
   s->mode = DIRECTIVE_PREFIX;
-  s->property_separation_notified = false;
   if (end)
     return emit_missing(l, valid, MISSING_TAG_HANDLE, INCOMPLETE_TAG_HANDLE);
   if (l->lookahead == '!') {
@@ -1311,7 +1308,6 @@ static void reset_scalar_line(Scanner *s, bool pending) {
 }
 static void end_scalar(Scanner *s) {
   s->mode = NORMAL;
-  s->first = false;
   reset_scalar_line(s, false);
   s->quote_line_empty = false;
   s->block_indent = -1;
@@ -1319,9 +1315,8 @@ static void end_scalar(Scanner *s) {
   s->header_separated = false;
   s->block_leading = false;
   s->block_empty = false;
-  s->block_prefix = false;
   s->block_layout_lines = 0;
-  s->block_marker_eof = false;
+  s->marker_eof = false;
 }
 
 static bool scalar_break(Scanner *s, TSLexer *l, const bool *valid) {
@@ -1360,7 +1355,7 @@ static bool scalar_prefix(Scanner *s, TSLexer *l, const bool *valid) {
     return scan_tabs(
       l,
       valid,
-      provisional_indentation(s, s->scalar_spaces) || s->block_marker_eof
+      provisional_indentation(s, s->scalar_spaces) || s->marker_eof
     );
   }
   do {
@@ -1615,33 +1610,9 @@ static bool scan_block_header(Scanner *s, TSLexer *l, const bool *valid) {
   return finish(l, valid, INVALID_BLOCK_HEADER);
 }
 
-static bool detect_block_indent(Scanner *s, TSLexer *l, const bool *valid) {
-  if (s->block_indent < 0) {
-    uint32_t longest = 0;
-    for (;;) {
-      uint32_t spaces = count_spaces(l);
-      if (newline(l->lookahead)) {
-        if (spaces > longest) longest = spaces;
-        skip_line_break(l);
-      } else {
-        bool content = !l->eof(l) && spaces > content_indent(s);
-        s->block_marker_eof = false;
-        if (content && !spaces && stream_boundary(s, l)) content = false;
-        s->block_indent = content ? spaces
-          : longest > s->indent   ? longest
-                                  : s->indent + 1;
-        break;
-      }
-    }
-  }
-  s->block_leading = true;
-  s->mode = BLOCK_BODY;
-  return emit(l, valid, BLOCK_BODY_START);
-}
 static bool block_stream_layout_follows(Scanner *s, TSLexer *l) {
   uint32_t lines = 1;
   bool shallow_comment = false;
-  s->block_marker_eof = false;
   for (;;) {
     skip_blanks(l);
     if (l->lookahead == '#') skip_line(l);
@@ -1660,6 +1631,30 @@ static bool block_stream_layout_follows(Scanner *s, TSLexer *l) {
     if (count_spaces(l) < s->block_indent && l->lookahead == '#')
       shallow_comment = true;
   }
+}
+static bool detect_block_indent(Scanner *s, TSLexer *l, const bool *valid) {
+  if (s->block_indent < 0) {
+    uint32_t longest = 0;
+    uint32_t spaces = count_spaces(l);
+    while (newline(l->lookahead)) {
+      if (spaces > longest) longest = spaces;
+      skip_line_break(l);
+      spaces = count_spaces(l);
+    }
+    bool content = !l->eof(l) && spaces > content_indent(s);
+    bool shallow_tab =
+      !content && l->lookahead == '\t' && spaces > outdent_boundary(s);
+    if (content && !spaces) content = !stream_boundary(s, l);
+    s->block_indent = content ? spaces : s->indent + 1;
+    if (!content && longest > s->block_indent) {
+      if (!shallow_tab || block_stream_layout_follows(s, l))
+        s->block_indent = longest;
+      s->block_layout_lines = 0;
+    }
+  }
+  s->block_leading = true;
+  s->mode = BLOCK_BODY;
+  return emit(l, valid, BLOCK_BODY_START);
 }
 static bool scan_block_body(Scanner *s, TSLexer *l, const bool *valid) {
   if (l->eof(l)) return end_block_scalar(s, l, valid);
@@ -1716,17 +1711,15 @@ static bool scan_block_line(Scanner *s, TSLexer *l, const bool *valid) {
       return finish(
         l,
         valid,
-        s->block_marker_eof ? UNFINISHED_INVALID_INDENTATION
-                            : INVALID_INDENTATION
+        s->marker_eof ? UNFINISHED_INVALID_INDENTATION : INVALID_INDENTATION
       );
     }
     if (!s->block_empty && l->get_column(l) < s->block_indent)
       return emit(
         l,
         valid,
-        s->boundary_pending || (s->block_marker_eof && s->block_layout_lines)
-          ? UNFINISHED_MISSING_INDENTATION
-          : MISSING_INDENTATION
+        s->boundary_pending || s->marker_eof ? UNFINISHED_MISSING_INDENTATION
+                                             : MISSING_INDENTATION
       );
   }
   if (newline(l->lookahead)) {
@@ -1743,15 +1736,7 @@ static void close_document(Scanner *s) {
 }
 static void open_document(Scanner *s, bool started) {
   s->document_started = started;
-  s->document_start_line = false;
-  s->document_content = false;
   s->eof_continuation = false;
-  s->directive_kind = 0;
-  s->flow = 0;
-  s->indent = -1;
-  s->outdent_count = 0;
-  s->outdenting = false;
-  s->provisional_indent = -2;
 }
 
 static bool check_boundary(Scanner *s, TSLexer *l, const bool *valid) {
@@ -1903,12 +1888,11 @@ static bool scan_prefix(Scanner *s, TSLexer *l, const bool *valid) {
 }
 
 static bool start_pair(Scanner *s, TSLexer *l, const bool *valid) {
-  s->key_state = KEY_NONE;
-  s->first_pair = !any_valid(valid, mapping_endings, COUNT(mapping_endings));
+  s->first_pair = !in_mapping(valid);
   return emit(l, valid, PAIR_START);
 }
 static bool scan_node_start(Scanner *s, TSLexer *l, const bool *valid) {
-  int64_t column = s->line ? s->line_indent : l->get_column(l);
+  int64_t column = l->get_column(l) - s->unindented;
   int32_t first = l->lookahead;
   enum Token kind = s->flow ? node_start(first) : classify_block_start(s, l);
   if (!s->line && valid[INVALID_COMPACT_START] && block_collection(kind))
@@ -1946,9 +1930,13 @@ static bool scan_node_start(Scanner *s, TSLexer *l, const bool *valid) {
     kind = node_start(first);
   if ((kind == LITERAL_START || kind == FOLDED_START) && !valid[kind])
     kind = PLAIN_START;
-  if (!s->flow && block_collection(kind)) {
-    if (s->block_eof && s->provisional_indent == -2 && column > s->indent)
-      s->provisional_indent = s->indent;
+  bool collection = block_collection(kind);
+  // Appended text may still turn the node into a key, or its colon into text.
+  if (s->block_eof && s->provisional_indent == -2) {
+    if (collection && column > s->indent) s->provisional_indent = s->indent;
+    if (!collection && column < s->indent) s->provisional_indent = column;
+  }
+  if (collection) {
     enum Token shift = column < s->indent ? OUTDENT : INDENT;
     if (column != s->indent && valid[shift])
       return emit_structure(s, l, valid, shift);
@@ -1961,13 +1949,8 @@ static bool scan_node_start(Scanner *s, TSLexer *l, const bool *valid) {
     }
   }
   if (kind == PLAIN_START) return start_plain(s, l, valid);
-  if (kind == PROPERTIES_START) {
-    s->json = false;
-    s->properties_ready = false;
-    s->property_separation_notified = false;
-    s->property_keys = 0;
-  }
-  return !block_collection(kind) && emit(l, valid, kind);
+  if (kind == PROPERTIES_START) s->property_keys = 0;
+  return !collection && emit(l, valid, kind);
 }
 
 static bool scan_node_open(Scanner *s, TSLexer *l, const bool *valid) {
@@ -2022,8 +2005,9 @@ static bool begin_line_prefix(Scanner *s, TSLexer *l, const bool *valid) {
     !valid[BLOCK_OUT_VALUE_START] &&
     !valid[BLOCK_IN_VALUE_START] &&
     !valid[INDENT] &&
-    (valid[PAIR_START] || valid[ENTRY_START]);
-  bool tab_invalid = !s->layout_only && spaces <= s->indent;
+    (in_mapping(valid) || in_sequence(valid));
+  bool tab_invalid = !s->layout_only &&
+    (spaces <= s->indent || (prefix_invalid && in_mapping(valid)));
   s->prefix_eof =
     prefix_invalid && s->eof_continuation ? PREFIX_INDENTATION | PREFIX_TAB : 0;
   if (!s->layout_only && !s->flow) {
@@ -2048,10 +2032,7 @@ static bool start_implicit_key(Scanner *s, TSLexer *l, const bool *valid) {
   if (
     (first == '?' || first == ':') && step_boundary(l, first == ':' && s->flow)
   ) {
-    if (valid[FLOW_SEQ_PAIR_START]) {
-      s->json = false;
-      return emit(l, valid, FLOW_SEQ_PAIR_START);
-    }
+    if (valid[FLOW_SEQ_PAIR_START]) return emit(l, valid, FLOW_SEQ_PAIR_START);
     return emit_indicator(
       s,
       l,
@@ -2072,10 +2053,8 @@ static bool scan_entry(Scanner *s, TSLexer *l, const bool *valid) {
     valid[UNEXPECTED_FLOW_SEPARATOR]
   )
     return take(l, valid, UNEXPECTED_FLOW_SEPARATOR);
-  if (valid[FLOW_MAP_PAIR_START] && !flow_entry_end(l->lookahead)) {
-    s->json = false;
+  if (valid[FLOW_MAP_PAIR_START] && !flow_entry_end(l->lookahead))
     return emit(l, valid, FLOW_MAP_PAIR_START);
-  }
   if (valid[IMPLICIT_KEY_START] && !(s->flow && flow_entry_end(l->lookahead)))
     return start_implicit_key(s, l, valid);
   if (l->lookahead == '?' && valid[KEY_INDICATOR]) {
@@ -2191,6 +2170,7 @@ static bool scan_content(Scanner *s, TSLexer *l, const bool *valid) {
   }
   if (valid[DOCUMENT_OPEN] && !end) {
     open_document(s, !s->explicit_document_required);
+    s->unindented = l->get_column(l) - s->line_indent;
     return emit(l, valid, DOCUMENT_OPEN);
   }
   if (valid[UNEXPECTED_DOCUMENT_CONTENT_START] && s->document_content && !end) {
@@ -2206,11 +2186,11 @@ static bool scan_content(Scanner *s, TSLexer *l, const bool *valid) {
     !end &&
     valid[UNEXPECTED_COLLECTION_CONTENT_START] &&
     (!s->line ||
-      (valid[PAIR_START] && s->line_head == '-') ||
-      (valid[ENTRY_START] && s->line_head != '-'))
+      (in_mapping(valid) && s->line_head == '-') ||
+      (in_sequence(valid) && s->line_head != '-'))
   ) {
     bool unfinished = eof_pending(s);
-    if (s->line && valid[PAIR_START]) {
+    if (s->line && in_mapping(valid)) {
       classify_block_start(s, l);
       unfinished |= s->block_eof;
     }
@@ -2293,29 +2273,21 @@ static bool scan_properties(Scanner *s, TSLexer *l, const bool *valid) {
     begin_property(s, anchor ? ANCHOR_KEY : 0);
     s->mode = anchor ? ANCHOR_BODY : ALIAS_BODY;
     s->first = true;
-    s->json = false;
     return take(l, valid, anchor ? ANCHOR_INDICATOR : ALIAS_INDICATOR);
   }
   if (
     tag &&
-    (valid[VERBATIM_TAG_START] ||
+    (valid[TAG_INDICATOR] ||
       valid[SHORTHAND_TAG_START] ||
       valid[NON_SPECIFIC_TAG])
   ) {
     step(l);
-    if (l->lookahead == '<') return emit(l, valid, VERBATIM_TAG_START);
-    if (!name_boundary(l)) return emit(l, valid, SHORTHAND_TAG_START);
-    l->mark_end(l);
+    bool verbatim = l->lookahead == '<';
+    if (!verbatim && !name_boundary(l))
+      return emit(l, valid, SHORTHAND_TAG_START);
+    if (verbatim) s->mode = VERBATIM_OPEN;
     begin_property(s, TAG_KEY);
-    return emit(l, valid, NON_SPECIFIC_TAG);
-  }
-  if (valid[VERBATIM_TAG_OPEN]) {
-    step(l);
-    step(l);
-    l->mark_end(l);
-    begin_property(s, TAG_KEY);
-    s->mode = URI_BEGIN;
-    return emit(l, valid, VERBATIM_TAG_OPEN);
+    return finish(l, valid, verbatim ? TAG_INDICATOR : NON_SPECIFIC_TAG);
   }
   if (valid[TAG_HANDLE_START]) return start_tag_handle(s, l, valid);
   return scan_content(s, l, valid);
@@ -2351,11 +2323,13 @@ static bool scan_key_colon(Scanner *s, TSLexer *l, const bool *valid) {
     scan_layout(s, l, valid)
   )
     return true;
-  bool line_colon = indicator_line(s, ':');
+  bool indented = s->indent > outdent_boundary(s);
+  bool line_colon =
+    indented && s->line && s->line_indent == s->indent && s->line_head == ':';
   if (line_colon && !s->line_prefixed && blank(l->lookahead))
     return begin_line_prefix(s, l, valid);
-  bool completable = s->indent > outdent_boundary(s) ||
-    (s->key_state == KEY_ENDED && !s->colon_line_only);
+  bool completable =
+    indented || (s->key_state == KEY_ENDED && !s->colon_line_only);
   s->key_state = KEY_NONE;
   if (
     l->lookahead == ':' && (!s->line || line_colon) && step_boundary(l, false)
@@ -2374,22 +2348,23 @@ static bool close_by_line(Scanner *s, TSLexer *l, const bool *valid) {
   if (s->line_indent < s->indent || s->line_indent <= outdent_boundary(s))
     return end_collection(s, l, valid);
   if (s->line_indent != s->indent) return false;
-  static const enum Token in_shared[] = {
+  static const enum Token ends_in_shared[] = {
     MAPPING_IN_SHARED_END,
     SEQUENCE_IN_SHARED_END
   };
-  static const enum Token in_sequence[] = {
+  static const enum Token ends_in_sequence[] = {
     MAPPING_IN_SEQUENCE_END,
     SEQUENCE_IN_SEQUENCE_END
   };
-  static const enum Token in_mapping[] = {
+  static const enum Token ends_in_mapping[] = {
     MAPPING_IN_MAPPING_END,
     SEQUENCE_IN_MAPPING_END
   };
-  if (emit_first(s, l, valid, in_shared, COUNT(in_shared))) return true;
+  if (emit_first(s, l, valid, ends_in_shared, COUNT(ends_in_shared)))
+    return true;
   return s->line_head == '-'
-    ? emit_first(s, l, valid, in_sequence, COUNT(in_sequence))
-    : emit_first(s, l, valid, in_mapping, COUNT(in_mapping));
+    ? emit_first(s, l, valid, ends_in_sequence, COUNT(ends_in_sequence))
+    : emit_first(s, l, valid, ends_in_mapping, COUNT(ends_in_mapping));
 }
 static bool
 emit_missing_document_start(Scanner *s, TSLexer *l, const bool *valid) {
@@ -2423,14 +2398,6 @@ scan_normal(Scanner *s, TSLexer *l, const bool *valid, bool property_pending) {
   if (valid[EMPTY_BLOCK_NODE]) return start_block_value(s, l, valid);
   if (s->line && !s->line_context) return scan_line_context(s, l, valid);
   if (key_colon_pending(s, valid)) return scan_key_colon(s, l, valid);
-  if (
-    s->line_context &&
-    !s->layout_only &&
-    !property_line_follows(s, s->line, s->line_indent, s->line_head)
-  ) {
-    s->properties_ready = false;
-    property_pending = false;
-  }
   if (!property_pending && restore_indent(s, l, valid)) return true;
   if (
     !property_pending &&
@@ -2479,8 +2446,7 @@ static bool scan_property_tail(Scanner *s, TSLexer *l, const bool *valid) {
   ) {
     token = EMPTY_PROPERTIES_END;
   } else if (line_head == ':' && step_boundary(l, s->flow)) {
-    if (s->flow || !line || !valid[BLOCK_PROPERTIES_END])
-      token = EMPTY_PROPERTIES_END;
+    if (s->flow || !line) token = EMPTY_PROPERTIES_END;
     s->eof_continuation = l->eof(l);
   } else if (line_head == '&' || line_head == '!') {
     token = PROPERTY_CONTINUE;
@@ -2490,7 +2456,6 @@ static bool scan_property_tail(Scanner *s, TSLexer *l, const bool *valid) {
     }
   }
   s->properties_ready = token == content_end;
-  s->property_separation_notified = false;
   return emit(l, valid, token);
 }
 
@@ -2520,7 +2485,6 @@ static bool scan(Scanner *s, TSLexer *l, const bool *valid) {
     check_boundary(s, l, valid)
   )
     return true;
-  if (s->boundary) s->properties_ready = false;
   bool property_pending = s->properties_ready &&
     (valid[PROPERTY_CONTENT_START] || valid[BLOCK_PROPERTY_CONTENT_START]);
   if (s->mode == NORMAL) {
@@ -2576,6 +2540,7 @@ static bool scan(Scanner *s, TSLexer *l, const bool *valid) {
     case HANDLE_SELECT:
     case HANDLE_BODY:
       return scan_handle(s, l, valid);
+    case VERBATIM_OPEN:
     case URI_BEGIN:
     case VERBATIM_CLOSE:
     case SUFFIX_BEGIN:
@@ -2816,7 +2781,10 @@ bool tree_sitter_yaml_external_scanner_scan(
   next.separated = cursor.marked_separation;
   if (cursor.marked_characters) {
     next.block_kind = 0;
+    next.block_eof = false;
     advance_keys(&next, cursor.marked_characters, cursor.marked_broken);
+    if (cursor.marked_broken) next.unindented = 0;
+    if (next.prefix_tab) next.unindented += (uint32_t)cursor.marked_characters;
     next.boundary = 0;
     next.boundary_checked = false;
     next.boundary_pending = 0;

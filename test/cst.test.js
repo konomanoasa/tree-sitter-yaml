@@ -5,6 +5,7 @@ import { test } from "node:test";
 import language from "@konomanoasa/tree-sitter-yaml";
 import Parser from "tree-sitter";
 import { root } from "../scripts/tree-sitter.js";
+import nodeTypes from "../src/node-types.json" with { type: "json" };
 import { issues, parseCst } from "./support/cst.js";
 import { parse } from "./support/parser.js";
 
@@ -34,18 +35,42 @@ function parseCorpus(text) {
 }
 
 const corpusDirectory = join(root, "test/corpus");
-for (const file of readdirSync(corpusDirectory).sort()) {
-  assert.ok(file.endsWith(".txt"), `unexpected corpus entry: ${file}`);
-  const entries = parseCorpus(
-    readFileSync(join(corpusDirectory, file), "utf8"),
-  );
-  for (const { name, source } of entries) {
-    test(`yaml: corpus source coverage, issue ownership and fresh determinism: ${file}: ${name}`, () => {
-      const nodes = parse(source);
-      assert.deepEqual(parse(source), nodes);
-    });
-  }
+const corpus = readdirSync(corpusDirectory)
+  .sort()
+  .flatMap((file) => {
+    assert.ok(file.endsWith(".txt"), `unexpected corpus entry: ${file}`);
+    const text = readFileSync(join(corpusDirectory, file), "utf8");
+    return parseCorpus(text).map((entry) => ({ file, ...entry }));
+  });
+for (const { file, name, source } of corpus) {
+  test(`yaml: corpus source coverage, issue ownership and fresh determinism: ${file}: ${name}`, () => {
+    const nodes = parse(source);
+    assert.deepEqual(parse(source), nodes);
+  });
 }
+
+test("yaml: a field lookup in any corpus tree returns the first direct child with that field or nothing", () => {
+  const parser = new Parser();
+  parser.setLanguage(language);
+  const fields = new Set(
+    nodeTypes.flatMap(({ fields = {} }) => Object.keys(fields)),
+  );
+  for (const { file, name, source } of corpus) {
+    const nodes = [parser.parse(source).rootNode];
+    for (const node of nodes) {
+      nodes.push(...node.children);
+      const names = node.children.map((_, index) =>
+        node.fieldNameForChild(index),
+      );
+      for (const field of fields)
+        assert.equal(
+          node.childForFieldName(field)?.id,
+          node.children[names.indexOf(field)]?.id,
+          `${file}: ${name}: ${node.type}.${field}`,
+        );
+    }
+  }
+});
 
 test("corpus inputs retain document markers, BOM, NUL, whitespace and line endings", () => {
   const text = [

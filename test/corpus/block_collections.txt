@@ -2744,34 +2744,42 @@ a  : value
 A leading forbidden character does not shift subsequent mapping ownership
 :cst
 ==================
-a: b
- c: d
+a:
+ b: c
+d: e
 ---
 
-0:0 - 1:5   stream
+0:0 - 2:4   stream
 0:0 - 0:1     issue: syntax_issue
 0:0 - 0:1       invalid_syntax
 0:0 - 0:1         invalid_character ``
-0:1 - 1:5     document
-0:1 - 1:5       content: block_mapping
-0:1 - 0:5         block_mapping_pair
+0:1 - 2:4     document
+0:1 - 2:4       content: block_mapping
+0:1 - 2:0         block_mapping_pair
 0:1 - 0:2           key: plain_scalar
 0:1 - 0:2             scalar_text `a`
 0:2 - 0:3           indicator: value_indicator `:`
-0:3 - 0:4           separation ` `
-0:4 - 0:5           value: plain_scalar
-0:4 - 0:5             scalar_text `b`
-0:5 - 1:0         line_break
-0:5 - 0:6           `\n`
-1:0 - 1:1         line_prefix
-1:0 - 1:1           indentation ` `
-1:1 - 1:5         block_mapping_pair
-1:1 - 1:2           key: plain_scalar
-1:1 - 1:2             scalar_text `c`
-1:2 - 1:3           indicator: value_indicator `:`
-1:3 - 1:4           separation ` `
-1:4 - 1:5           value: plain_scalar
-1:4 - 1:5             scalar_text `d`
+0:3 - 1:0           line_break
+0:3 - 0:4             `\n`
+1:0 - 1:1           line_prefix
+1:0 - 1:1             indentation ` `
+1:1 - 2:0           value: block_mapping
+1:1 - 1:5             block_mapping_pair
+1:1 - 1:2               key: plain_scalar
+1:1 - 1:2                 scalar_text `b`
+1:2 - 1:3               indicator: value_indicator `:`
+1:3 - 1:4               separation ` `
+1:4 - 1:5               value: plain_scalar
+1:4 - 1:5                 scalar_text `c`
+1:5 - 2:0             line_break
+1:5 - 1:6               `\n`
+2:0 - 2:4         block_mapping_pair
+2:0 - 2:1           key: plain_scalar
+2:0 - 2:1             scalar_text `d`
+2:1 - 2:2           indicator: value_indicator `:`
+2:2 - 2:3           separation ` `
+2:3 - 2:4           value: plain_scalar
+2:3 - 2:4             scalar_text `e`
 
 ==================
 A left-shifted compact mapping cannot take an outer value indicator

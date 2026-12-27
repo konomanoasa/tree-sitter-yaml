@@ -63,7 +63,8 @@ A verbatim tag accepts URI punctuation before an anchor and mapping
 0:0  - 0:40     document
 0:0  - 0:40       content: node_with_properties
 0:0  - 0:30         property: verbatim_tag
-0:0  - 0:2            opening: verbatim_tag_open `!<`
+0:0  - 0:1            indicator: tag_indicator `!`
+0:1  - 0:2            opening: verbatim_tag_open `<`
 0:2  - 0:29           uri: tag_uri
 0:2  - 0:29             uri_text `tag:example.test,2026:/a[0]`
 0:29 - 0:30           closing: verbatim_tag_close `>`
@@ -240,7 +241,8 @@ Properties on flow keys and values retain separate owners
 0:6  - 0:7            separation ` `
 0:7  - 0:17           value: node_with_properties
 0:7  - 0:15             property: verbatim_tag
-0:7  - 0:9                opening: verbatim_tag_open `!<`
+0:7  - 0:8                indicator: tag_indicator `!`
+0:8  - 0:9                opening: verbatim_tag_open `<`
 0:9  - 0:14               uri: tag_uri
 0:9  - 0:14                 uri_text `tag:x`
 0:14 - 0:15               closing: verbatim_tag_close `>`
@@ -864,7 +866,8 @@ A closed empty verbatim tag lacks a URI
 0:0 - 0:3     document
 0:0 - 0:3       content: node_with_properties
 0:0 - 0:3         property: verbatim_tag
-0:0 - 0:2           opening: verbatim_tag_open `!<`
+0:0 - 0:1           indicator: tag_indicator `!`
+0:1 - 0:2           opening: verbatim_tag_open `<`
 0:2 - 0:2           issue: syntax_issue
 0:2 - 0:2             invalid_syntax
 0:2 - 0:2               missing_tag_uri
@@ -881,7 +884,8 @@ An open empty verbatim tag has two incomplete causes
 0:0 - 0:2     document
 0:0 - 0:2       content: node_with_properties
 0:0 - 0:2         property: verbatim_tag
-0:0 - 0:2           opening: verbatim_tag_open `!<`
+0:0 - 0:1           indicator: tag_indicator `!`
+0:1 - 0:2           opening: verbatim_tag_open `<`
 0:2 - 0:2           issue: syntax_issue
 0:2 - 0:2             incomplete_syntax
 0:2 - 0:2               missing_tag_uri
@@ -900,7 +904,8 @@ An unfinished verbatim tag retains its URI
 0:0 - 0:7     document
 0:0 - 0:7       content: node_with_properties
 0:0 - 0:7         property: verbatim_tag
-0:0 - 0:2           opening: verbatim_tag_open `!<`
+0:0 - 0:1           indicator: tag_indicator `!`
+0:1 - 0:2           opening: verbatim_tag_open `<`
 0:2 - 0:7           uri: tag_uri
 0:2 - 0:7             uri_text `tag:x`
 0:7 - 0:7           issue: syntax_issue
@@ -918,7 +923,8 @@ An unfinished URI escape and tag have separate incomplete ranges
 0:0 - 0:5     document
 0:0 - 0:5       content: node_with_properties
 0:0 - 0:5         property: verbatim_tag
-0:0 - 0:2           opening: verbatim_tag_open `!<`
+0:0 - 0:1           indicator: tag_indicator `!`
+0:1 - 0:2           opening: verbatim_tag_open `<`
 0:2 - 0:5           uri: tag_uri
 0:2 - 0:3             uri_text `x`
 0:3 - 0:5             issue: syntax_issue
@@ -939,7 +945,8 @@ Separated content fixes a missing verbatim close as invalid
 0:0  - 0:13     document
 0:0  - 0:13       content: node_with_properties
 0:0  - 0:7          property: verbatim_tag
-0:0  - 0:2            opening: verbatim_tag_open `!<`
+0:0  - 0:1            indicator: tag_indicator `!`
+0:1  - 0:2            opening: verbatim_tag_open `<`
 0:2  - 0:7            uri: tag_uri
 0:2  - 0:7              uri_text `tag:x`
 0:7  - 0:7            issue: syntax_issue
@@ -960,7 +967,8 @@ A nonhex URI escape stops before ordinary URI text
 0:0 - 0:7     document
 0:0 - 0:7       content: node_with_properties
 0:0 - 0:7         property: verbatim_tag
-0:0 - 0:2           opening: verbatim_tag_open `!<`
+0:0 - 0:1           indicator: tag_indicator `!`
+0:1 - 0:2           opening: verbatim_tag_open `<`
 0:2 - 0:6           uri: tag_uri
 0:2 - 0:3             uri_text `x`
 0:3 - 0:4             issue: syntax_issue
@@ -1030,7 +1038,8 @@ Invalid URI characters and escapes have separate ranges
 0:0  - 0:14     document
 0:0  - 0:14       content: node_with_properties
 0:0  - 0:12         property: verbatim_tag
-0:0  - 0:2            opening: verbatim_tag_open `!<`
+0:0  - 0:1            indicator: tag_indicator `!`
+0:1  - 0:2            opening: verbatim_tag_open `<`
 0:2  - 0:11           uri: tag_uri
 0:2  - 0:4              issue: syntax_issue
 0:2  - 0:4                invalid_syntax
@@ -1085,7 +1094,8 @@ A verbatim tag retains a forbidden BOM in its URI
 0:0  - 0:14     document
 0:0  - 0:14       content: node_with_properties
 0:0  - 0:8          property: verbatim_tag
-0:0  - 0:2            opening: verbatim_tag_open `!<`
+0:0  - 0:1            indicator: tag_indicator `!`
+0:1  - 0:2            opening: verbatim_tag_open `<`
 0:2  - 0:7            uri: tag_uri
 0:2  - 0:3              uri_text `a`
 0:3  - 0:6              issue: syntax_issue
@@ -1271,7 +1281,8 @@ Missing property separation does not hide duplicate properties
 0:0  - 0:19     document
 0:0  - 0:19       content: node_with_properties
 0:0  - 0:4          property: verbatim_tag
-0:0  - 0:2            opening: verbatim_tag_open `!<`
+0:0  - 0:1            indicator: tag_indicator `!`
+0:1  - 0:2            opening: verbatim_tag_open `<`
 0:2  - 0:3            uri: tag_uri
 0:2  - 0:3              uri_text `t`
 0:3  - 0:4            closing: verbatim_tag_close `>`
@@ -1286,7 +1297,8 @@ Missing property separation does not hide duplicate properties
 0:7  - 0:11           invalid_syntax
 0:7  - 0:11             duplicate_tag
 0:7  - 0:11               property: verbatim_tag
-0:7  - 0:9                  opening: verbatim_tag_open `!<`
+0:7  - 0:8                  indicator: tag_indicator `!`
+0:8  - 0:9                  opening: verbatim_tag_open `<`
 0:9  - 0:10                 uri: tag_uri
 0:9  - 0:10                   uri_text `u`
 0:10 - 0:11                 closing: verbatim_tag_close `>`
@@ -1335,7 +1347,8 @@ An adjacent flow sequence retains the missing property separation
 0:0 - 0:7     document
 0:0 - 0:7       content: node_with_properties
 0:0 - 0:4         property: verbatim_tag
-0:0 - 0:2           opening: verbatim_tag_open `!<`
+0:0 - 0:1           indicator: tag_indicator `!`
+0:1 - 0:2           opening: verbatim_tag_open `<`
 0:2 - 0:3           uri: tag_uri
 0:2 - 0:3             uri_text `x`
 0:3 - 0:4           closing: verbatim_tag_close `>`
@@ -1359,7 +1372,8 @@ An adjacent anchor retains the missing tag separation
 0:0  - 0:12     document
 0:0  - 0:12       content: node_with_properties
 0:0  - 0:4          property: verbatim_tag
-0:0  - 0:2            opening: verbatim_tag_open `!<`
+0:0  - 0:1            indicator: tag_indicator `!`
+0:1  - 0:2            opening: verbatim_tag_open `<`
 0:2  - 0:3            uri: tag_uri
 0:2  - 0:3              uri_text `x`
 0:3  - 0:4            closing: verbatim_tag_close `>`
@@ -1574,7 +1588,7 @@ A property cannot start a compact block sequence
 0:5 - 0:9                     scalar_text `item`
 
 ==================
-A dedented property-only key does not own the next indented colon
+An invalid implicit key retains its properties and a block mapping with an empty first key
 :cst
 ==================
 ?
@@ -1590,28 +1604,30 @@ next: end
 0:0 - 0:1           key_indicator: key_indicator `?`
 0:1 - 1:0         line_break
 0:1 - 0:2           `\n`
-1:0 - 1:2         block_mapping_pair
-1:0 - 1:2           key: node_with_properties
-1:0 - 1:2             property: shorthand_tag
-1:0 - 1:1               handle: primary_tag_handle `!`
-1:1 - 1:2               suffix: tag_suffix
-1:1 - 1:2                 tag_suffix_text `t`
-1:2 - 1:2           issue: syntax_issue
-1:2 - 1:2             invalid_syntax
-1:2 - 1:2               missing_value_indicator
-1:2 - 2:0         line_break
-1:2 - 1:3           `\n`
-2:0 - 2:1         line_prefix
-2:0 - 2:1           issue: syntax_issue
-2:0 - 2:1             invalid_syntax
-2:0 - 2:1               invalid_indentation ` `
-2:1 - 2:7         block_mapping_pair
-2:1 - 2:2           indicator: value_indicator `:`
-2:2 - 2:3           separation ` `
-2:3 - 2:7           value: plain_scalar
-2:3 - 2:7             scalar_text `item`
-2:7 - 3:0         line_break
-2:7 - 2:8           `\n`
+1:0 - 3:0         block_mapping_pair
+1:0 - 3:0           issue: syntax_issue
+1:0 - 3:0             invalid_syntax
+1:0 - 3:0               invalid_implicit_key
+1:0 - 3:0                 key: node_with_properties
+1:0 - 1:2                   property: shorthand_tag
+1:0 - 1:1                     handle: primary_tag_handle `!`
+1:1 - 1:2                     suffix: tag_suffix
+1:1 - 1:2                       tag_suffix_text `t`
+1:2 - 2:0                   line_break
+1:2 - 1:3                     `\n`
+2:0 - 2:1                   line_prefix
+2:0 - 2:1                     indentation ` `
+2:1 - 3:0                   content: block_mapping
+2:1 - 2:7                     block_mapping_pair
+2:1 - 2:2                       indicator: value_indicator `:`
+2:2 - 2:3                       separation ` `
+2:3 - 2:7                       value: plain_scalar
+2:3 - 2:7                         scalar_text `item`
+2:7 - 3:0                     line_break
+2:7 - 2:8                       `\n`
+3:0 - 3:0           issue: syntax_issue
+3:0 - 3:0             invalid_syntax
+3:0 - 3:0               missing_value_indicator
 3:0 - 3:9         block_mapping_pair
 3:0 - 3:4           key: plain_scalar
 3:0 - 3:4             scalar_text `next`

@@ -195,6 +195,49 @@ two"
 1:3 - 1:4             closing: quote_close `\"`
 
 ==================
+A value left of its mapping can still become a key at EOF
+:cst
+==================
+    'a
+': 'c
+    d
+---
+
+0:0 - 2:5   stream
+0:0 - 0:4     line_prefix
+0:0 - 0:4       indentation `    `
+0:4 - 2:5     document
+0:4 - 2:5       content: block_mapping
+0:4 - 2:5         block_mapping_pair
+0:4 - 1:1           issue: syntax_issue
+0:4 - 1:1             invalid_syntax
+0:4 - 1:1               invalid_implicit_key
+0:4 - 1:1                 key: single_quoted_scalar
+0:4 - 0:5                   opening: quote_open `'`
+0:5 - 0:6                   scalar_text `a`
+0:6 - 1:0                   scalar_line_break
+0:6 - 0:7                     `\n`
+1:0 - 1:0                   issue: syntax_issue
+1:0 - 1:0                     invalid_syntax
+1:0 - 1:0                       missing_indentation
+1:0 - 1:1                   closing: quote_close `'`
+1:1 - 1:2           indicator: value_indicator `:`
+1:2 - 1:3           separation ` `
+1:3 - 2:5           value: single_quoted_scalar
+1:3 - 1:4             opening: quote_open `'`
+1:4 - 1:5             scalar_text `c`
+1:5 - 2:0             scalar_line_break
+1:5 - 1:6               `\n`
+2:0 - 2:4             scalar_line_prefix `    `
+2:4 - 2:4             issue: syntax_issue
+2:4 - 2:4               incomplete_syntax
+2:4 - 2:4                 missing_indentation
+2:4 - 2:5             scalar_text `d`
+2:5 - 2:5             issue: syntax_issue
+2:5 - 2:5               incomplete_syntax
+2:5 - 2:5                 missing_quote_close
+
+==================
 C0 runs stop before valid quoted DEL and BOM
 :cst
 ==================

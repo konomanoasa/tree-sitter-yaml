@@ -136,13 +136,13 @@ const structuredProblems = [
       "_invalid_yaml_version_start",
       "_unfinished_invalid_yaml_version_start",
     ],
-    body: ($) => alias($._yaml_version_body, $.yaml_version),
+    body: ($) => alias($.invalid_version, $.yaml_version),
   },
   {
     name: "unexpected_directive_parameter",
     reason: "unexpected_directive_parameter",
     start: ["_unexpected_directive_parameter_start"],
-    body: ($) => alias($._directive_parameter_body, $.directive_parameter),
+    body: ($) => alias($.unexpected_parameter, $.directive_parameter),
   },
 ];
 
@@ -266,7 +266,7 @@ export default grammar({
     $.anchor_name,
     $.alias_name,
     $._name_end,
-    $._verbatim_tag_start,
+    $.tag_indicator,
     $.verbatim_tag_open,
     $.verbatim_tag_close,
     $._shorthand_tag_start,
@@ -372,6 +372,7 @@ export default grammar({
         issue($, "unfinished_invalid_yaml_version"),
       ),
     yaml_version: ($) => seq($._yaml_version_start, $._yaml_version_body),
+    invalid_version: ($) => $._yaml_version_body,
     _yaml_version_body: ($) =>
       seq(
         repeat1(choice($.yaml_version_text, $.yaml_version_dot, invalid($))),
@@ -390,7 +391,7 @@ export default grammar({
     _tag_directive_handle: ($) =>
       choice(
         seq(
-          tagHandle($, alias($._directive_named_handle, $.named_tag_handle)),
+          tagHandle($, alias($.directive_named_handle, $.named_tag_handle)),
           repeat(invalid($)),
         ),
         missing($, "tag_handle"),
@@ -420,12 +421,13 @@ export default grammar({
       ),
     directive_parameter: ($) =>
       seq($._directive_parameter_start, $._directive_parameter_body),
+    unexpected_parameter: ($) => $._directive_parameter_body,
     _directive_parameter_body: ($) =>
       seq(
         repeat1(choice($.directive_parameter_text, invalid($))),
         $._directive_word_end,
       ),
-    _directive_named_handle: ($) =>
+    directive_named_handle: ($) =>
       namedTagHandle($, closing($, "tag_handle_close")),
     tag_prefix: ($) =>
       seq(
@@ -435,22 +437,22 @@ export default grammar({
       ),
     _node: ($) => choice($._node_content, $.alias, $.node_with_properties),
     _node_content: ($) =>
-      nodeContent($, $._mapping_in_mapping, $._sequence_in_mapping),
+      nodeContent($, $.mapping_in_mapping, $.sequence_in_mapping),
     _sequence_node: ($) =>
-      contextNode($, $._sequence_node_content, $._sequence_properties),
+      contextNode($, $._sequence_node_content, $.sequence_properties),
     _sequence_node_content: ($) =>
-      nodeContent($, $._mapping_in_sequence, $._sequence_in_sequence),
+      nodeContent($, $.mapping_in_sequence, $.sequence_in_sequence),
     _shared_node: ($) =>
-      contextNode($, $._shared_node_content, $._shared_properties),
+      contextNode($, $._shared_node_content, $.shared_properties),
     _shared_node_content: ($) =>
-      nodeContent($, $._mapping_in_shared, $._sequence_in_shared),
+      nodeContent($, $.mapping_in_shared, $.sequence_in_shared),
     _collection_in_mapping: ($) =>
-      blockCollection($, $._mapping_in_mapping, $._sequence_in_mapping),
+      blockCollection($, $.mapping_in_mapping, $.sequence_in_mapping),
     _collection_in_sequence: ($) =>
-      blockCollection($, $._mapping_in_sequence, $._sequence_in_sequence),
+      blockCollection($, $.mapping_in_sequence, $.sequence_in_sequence),
     _collection_in_shared: ($) =>
-      blockCollection($, $._mapping_in_shared, $._sequence_in_shared),
-    _flow_node: ($) => contextNode($, $._flow_content, $._flow_properties),
+      blockCollection($, $.mapping_in_shared, $.sequence_in_shared),
+    _flow_node: ($) => contextNode($, $._flow_content, $.flow_properties),
     _flow_content: ($) =>
       choice(
         $.plain_scalar,
@@ -461,19 +463,19 @@ export default grammar({
       ),
     node_with_properties: ($) =>
       blockProperties($, $._node_content, "invalid_property_collection"),
-    _sequence_properties: ($) =>
+    sequence_properties: ($) =>
       blockProperties(
         $,
         $._sequence_node_content,
         "invalid_sequence_property_collection",
       ),
-    _shared_properties: ($) =>
+    shared_properties: ($) =>
       blockProperties(
         $,
         $._shared_node_content,
         "invalid_shared_property_collection",
       ),
-    _flow_properties: ($) =>
+    flow_properties: ($) =>
       propertyNode(
         $,
         $._properties_end,
@@ -507,7 +509,7 @@ export default grammar({
       namedTagHandle($, field("closing", $.tag_handle_close)),
     verbatim_tag: ($) =>
       seq(
-        $._verbatim_tag_start,
+        field("indicator", $.tag_indicator),
         field("opening", $.verbatim_tag_open),
         choice(field("uri", $.tag_uri), missing($, "tag_uri")),
         closing($, "verbatim_tag_close"),
@@ -528,17 +530,28 @@ export default grammar({
         choice($._dedented_node, $.block_mapping, $.block_sequence),
         $._restore_indent,
       ),
-    block_mapping: ($) => blockMapping($, false, $._mapping_end),
-    _mapping_in_mapping: ($) =>
-      blockMapping($, false, $._mapping_in_mapping_end),
-    _mapping_in_sequence: ($) =>
-      blockMapping($, true, $._mapping_in_sequence_end),
-    _mapping_in_shared: ($) => blockMapping($, true, $._mapping_in_shared_end),
     _mapping_layout: ($) =>
       choice(
-        alias($._mapping_prefix, $.line_prefix),
-        alias($._mapping_comment, $.comment),
+        alias($.mapping_prefix, $.line_prefix),
+        alias($.mapping_comment, $.comment),
       ),
+    _mapping_members: ($) => mappingMembers($, $.block_mapping_pair),
+    _shared_mapping_members: ($) =>
+      mappingMembers($, alias($.shared_pair, $.block_mapping_pair)),
+    // The wrapper gives both users the same repetition states,
+    // so an edit leaves the later pairs reusable.
+    _mapping_run: ($) => $._mapping_members,
+    _shared_mapping_run: ($) => $._shared_mapping_members,
+    _mapping_extra: ($) =>
+      mappingExtra($, "unexpected_collection_content", $._mapping_run),
+    _shared_mapping_extra: ($) =>
+      mappingExtra($, "unexpected_shared_content", $._shared_mapping_run),
+    block_mapping: ($) => blockMapping($, false, $._mapping_end),
+    mapping_in_mapping: ($) =>
+      blockMapping($, false, $._mapping_in_mapping_end),
+    mapping_in_sequence: ($) =>
+      blockMapping($, true, $._mapping_in_sequence_end),
+    mapping_in_shared: ($) => blockMapping($, true, $._mapping_in_shared_end),
     block_mapping_pair: ($) =>
       mappingPair(
         $,
@@ -546,7 +559,7 @@ export default grammar({
         $._node,
         "invalid_compact_collection",
       ),
-    _shared_pair: ($) =>
+    shared_pair: ($) =>
       mappingPair(
         $,
         $._block_in_value_start,
@@ -554,14 +567,14 @@ export default grammar({
         "invalid_shared_compact_collection",
       ),
     block_sequence: ($) => blockSequence($, false, $._sequence_end),
-    _sequence_in_mapping: ($) =>
+    sequence_in_mapping: ($) =>
       blockSequence($, true, $._sequence_in_mapping_end),
-    _sequence_in_sequence: ($) =>
+    sequence_in_sequence: ($) =>
       blockSequence($, false, $._sequence_in_sequence_end),
-    _sequence_in_shared: ($) =>
+    sequence_in_shared: ($) =>
       blockSequence($, true, $._sequence_in_shared_end),
     block_sequence_entry: ($) => blockSequenceEntry($, $._sequence_node),
-    _shared_entry: ($) => blockSequenceEntry($, $._shared_node),
+    shared_entry: ($) => blockSequenceEntry($, $._shared_node),
     literal_scalar: ($) => blockScalar($, $._literal_start),
     folded_scalar: ($) => blockScalar($, $._folded_start),
     block_scalar_header: ($) =>
@@ -631,7 +644,7 @@ export default grammar({
         $.line_continuation,
         issue($, "invalid_escape"),
         issue($, "incomplete_escape"),
-        seq($._undecodable_escape_prefix, issue($, "invalid_encoding")),
+        $._undecodable_escape,
       ]),
     quoted_escape: ($) =>
       choice(
@@ -641,6 +654,8 @@ export default grammar({
         hexEscape($, $._long_escape, $._long_digits),
       ),
     uri_escape: ($) => hexEscape($, $._uri_escape_prefix, $._byte_digits),
+    _undecodable_escape: ($) =>
+      seq($._undecodable_escape_prefix, issue($, "invalid_encoding")),
     line_continuation: ($) =>
       prec.right(
         seq(
@@ -661,7 +676,7 @@ export default grammar({
     _flow_sequence_entry: ($) =>
       choice(
         seq($._implicit_key_start, $._flow_node, $._flow_node_end),
-        alias($._flow_sequence_pair, $.flow_mapping_pair),
+        alias($.flow_sequence_pair, $.flow_mapping_pair),
       ),
     flow_mapping: ($) =>
       flowCollection(
@@ -673,7 +688,7 @@ export default grammar({
       ),
     _flow_mapping_entries: ($) => flowEntries($, $.flow_mapping_pair),
     flow_mapping_pair: ($) => seq($._flow_map_pair_start, $._flow_pair_body),
-    _flow_sequence_pair: ($) =>
+    flow_sequence_pair: ($) =>
       choice(
         seq($._flow_seq_pair_start, choice(explicitFlowPair($), flowValue($))),
         seq($._implicit_key, flowValue($)),
@@ -691,8 +706,8 @@ export default grammar({
       ),
     comment,
     line_prefix: linePrefix,
-    _mapping_comment: comment,
-    _mapping_prefix: linePrefix,
+    mapping_comment: comment,
+    mapping_prefix: linePrefix,
     _unmatchable: () => token(seq(/[\s\S]/, /[^\s\S]/)),
     ...issueRules(),
   },
@@ -715,9 +730,9 @@ function issueRules() {
     for (const [index, boundary] of (start ?? end).entries()) {
       const unfinished = index !== 0;
       const id = unfinished ? `unfinished_${name}` : name;
-      rules[`_${id}_reason`] = ($) =>
+      rules[`${id}_reason`] = ($) =>
         end ? seq(body($), $[boundary]) : seq($[boundary], body($));
-      rules[`_${id}_outcome`] = ($) => alias($[`_${id}_reason`], $[reason]);
+      rules[`_${id}_outcome`] = ($) => alias($[`${id}_reason`], $[reason]);
       rules[`_${id}_issue`] = ($) =>
         alias(
           $[`_${id}_outcome`],
@@ -839,19 +854,21 @@ function flowValue($) {
   );
 }
 
+function mappingMembers($, pair) {
+  return repeat1(choice(pair, $._mapping_layout));
+}
+
 function blockMapping($, shared, end) {
-  const pair = shared
-    ? alias($._shared_pair, $.block_mapping_pair)
-    : $.block_mapping_pair;
-  const content = shared
-    ? "unexpected_shared_content"
-    : "unexpected_collection_content";
   return seq(
     $._mapping_start,
-    pair,
-    repeat(choice($._mapping_layout, pair, unfinishedIssue($, content))),
+    shared ? $._shared_mapping_run : $._mapping_run,
+    repeat(shared ? $._shared_mapping_extra : $._mapping_extra),
     end,
   );
+}
+
+function mappingExtra($, content, run) {
+  return seq(unfinishedIssue($, content), optional(run));
 }
 
 function mappingPair($, valueStart, node, compact) {
@@ -892,7 +909,7 @@ function mappingPair($, valueStart, node, compact) {
 
 function blockSequence($, shared, end) {
   const entry = shared
-    ? alias($._shared_entry, $.block_sequence_entry)
+    ? alias($.shared_entry, $.block_sequence_entry)
     : $.block_sequence_entry;
   const content = shared
     ? "unexpected_shared_content"
@@ -1036,7 +1053,7 @@ function uriPart($, text, ...issues) {
     $.uri_escape,
     issue($, "invalid_uri_escape"),
     issue($, "incomplete_uri_escape"),
-    seq($._undecodable_escape_prefix, issue($, "invalid_encoding")),
+    $._undecodable_escape,
     issue($, "invalid_tag_character"),
     ...issues,
     invalid($),
