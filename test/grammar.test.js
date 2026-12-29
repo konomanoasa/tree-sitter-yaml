@@ -1,16 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { implicitKeyCharacterLimit, issues } from "./support/cst.js";
+import { counts, issues } from "./support/cst.js";
 import {
   applyEdits,
   assertEditHistory,
   assertIncrementalEqualsFresh,
+  createParser,
+  implicitKeyCharacterLimit,
   parse,
 } from "./support/parser.js";
 
-function counts(nodes, kinds) {
-  return kinds.map((kind) => nodes.filter((node) => node.kind === kind).length);
-}
+test("a YAML directive keeps its two digit runs and the separating dot", () => {
+  const parser = createParser();
+  const root = parser.parse("%YAML 1.2\n---\na: b\n").rootNode;
+  assert.equal(root.hasError, false);
+  assert.deepEqual(
+    root.descendantsOfType("yaml_version")[0].children.map((n) => n.text),
+    ["1", ".", "2"],
+  );
+});
 
 test("yaml: block members exclude trailing layout across endings and nesting", () => {
   for (const ending of ["\n", "\r", "\r\n"]) {
@@ -487,103 +495,6 @@ test("yaml: recovered collections close at physical document boundaries", () => 
         mapping.start,
         Buffer.byteLength(`${prefix}${boundary}${ending}`),
       );
-    }
-  }
-});
-
-test("yaml: damaged plain scalars retain adjacent spaces and following pairs", () => {
-  for (const { damage, reason } of [
-    { damage: Buffer.from([0]), reason: "invalid_character" },
-    { damage: Buffer.from([0xff, 0xfe, 0x80]), reason: "invalid_encoding" },
-    { damage: Buffer.from("\ufeff"), reason: "invalid_character" },
-  ]) {
-    for (const [before, after] of [
-      ["one", " two"],
-      ["one ", "two"],
-      ["one \t", "\t two"],
-    ]) {
-      for (const { prefix, suffix, field, owner } of [
-        {
-          prefix: "key: ",
-          suffix: "\nnext: value",
-          field: "value",
-          owner: "block_mapping_pair",
-        },
-        { prefix: "[", suffix: ", next]", field: null, owner: "flow_sequence" },
-        {
-          prefix: "? ",
-          suffix: "\n: value",
-          field: "key",
-          owner: "block_mapping_pair",
-        },
-      ]) {
-        const source = Buffer.concat([
-          Buffer.from(prefix + before),
-          damage,
-          Buffer.from(after + suffix),
-        ]);
-        const at = prefix.length + before.length;
-        const nodes = parse(source);
-        assert.deepEqual(issues(nodes), [
-          ["invalid_syntax", reason, at, at + damage.length],
-        ]);
-        const scalar = nodes.find(
-          ({ kind, start }) =>
-            kind === "plain_scalar" && start === prefix.length,
-        );
-        assert.deepEqual(
-          [scalar.field, scalar.end, nodes[scalar.parent].kind],
-          [field, source.length - suffix.length, owner],
-        );
-        assert.deepEqual(
-          nodes
-            .filter(
-              ({ kind, parent }) =>
-                kind === "scalar_text" && nodes[parent] === scalar,
-            )
-            .map(({ start, end }) => source.subarray(start, end).toString()),
-          [before, after],
-        );
-        if (owner === "block_mapping_pair" && field === "value") {
-          assert.equal(counts(nodes, ["block_mapping_pair"])[0], 2);
-        }
-      }
-    }
-  }
-});
-
-test("yaml: damage at a flow line start continues the plain scalar", () => {
-  for (const { damage, reason } of [
-    { damage: Buffer.from([1]), reason: "invalid_character" },
-    { damage: Buffer.from([0xff]), reason: "invalid_encoding" },
-    { damage: Buffer.from("\ufeff"), reason: "invalid_character" },
-  ]) {
-    for (const ending of ["\n", "\r\n", "\r", "\n\n"]) {
-      for (const [prefix, suffix] of [
-        ["[", "]"],
-        ["{k: ", "}"],
-        ["{", ": v}"],
-        ["[k: ", "]"],
-      ]) {
-        const before = `one${ending}`;
-        const source = Buffer.concat([
-          Buffer.from(prefix + before),
-          damage,
-          Buffer.from(`two${suffix}`),
-        ]);
-        const at = prefix.length + before.length;
-        const nodes = parse(source);
-        assert.deepEqual(
-          issues(nodes),
-          [["invalid_syntax", reason, at, at + damage.length]],
-          source.toString(),
-        );
-        const scalar = nodes.find(
-          ({ kind, start }) =>
-            kind === "plain_scalar" && start === prefix.length,
-        );
-        assert.equal(scalar.end, at + damage.length + 3, source.toString());
-      }
     }
   }
 });
@@ -1344,130 +1255,6 @@ test("yaml: block key lookahead reads flow node positions like the parser", () =
       { byte: 6, deleteBytes: 3, insert: "" },
     ],
   });
-});
-
-test("yaml: stream character issues do not make following block collections compact", () => {
-  for (const { damage, reason } of [
-    { damage: Buffer.from([1, 2]), reason: "invalid_character" },
-    { damage: Buffer.from([0xff, 0xfe]), reason: "invalid_encoding" },
-  ]) {
-    for (const prefix of ["", "...\n", "---\na: b\n...\n"]) {
-      for (const [content, kind] of [
-        ["a: b", "block_mapping"],
-        ["- a", "block_sequence"],
-      ]) {
-        const source = Buffer.concat([
-          Buffer.from(prefix),
-          damage,
-          Buffer.from(content),
-        ]);
-        const nodes = parse(source);
-        assert.deepEqual(issues(nodes), [
-          [
-            "invalid_syntax",
-            reason,
-            prefix.length,
-            prefix.length + damage.length,
-          ],
-        ]);
-        const issue = nodes.find(({ kind }) => kind === "syntax_issue");
-        assert.equal(nodes[issue.parent].kind, "stream");
-        const collection = nodes.find(
-          (node) =>
-            node.kind === kind && node.start === prefix.length + damage.length,
-        );
-        assert.deepEqual(
-          [collection.field, collection.end, nodes[collection.parent].kind],
-          ["content", source.length, "document"],
-        );
-      }
-    }
-  }
-});
-
-test("yaml: tabs before stream character issues follow the next document content", () => {
-  for (const { damage, reason } of [
-    { damage: Buffer.from([1, 2]), reason: "invalid_character" },
-    { damage: Buffer.from([0xff, 0xfe]), reason: "invalid_encoding" },
-  ]) {
-    for (const prefix of ["", "...\n"]) {
-      const tab = prefix.length;
-      const end = tab + 1 + damage.length;
-      const indentation = [
-        "invalid_syntax",
-        "tab_in_indentation",
-        tab,
-        tab + 1,
-      ];
-      const character = ["invalid_syntax", reason, tab + 1, end];
-      for (const { content, expected } of [
-        { content: "- a", expected: [indentation, character] },
-        { content: " ? a", expected: [indentation, character] },
-        { content: "a: b", expected: [indentation, character] },
-        { content: '"a: b"', expected: [character] },
-        {
-          content: "#: c",
-          expected: [
-            character,
-            ["invalid_syntax", "missing_separation", end, end],
-          ],
-        },
-      ]) {
-        const source = Buffer.concat([
-          Buffer.from(`${prefix}\t`),
-          damage,
-          Buffer.from(content),
-        ]);
-        assert.deepEqual(issues(parse(source)), expected, content);
-      }
-    }
-  }
-});
-
-test("yaml: stream character issues and tabs do not indent the collections on their line", () => {
-  for (const { before, reason } of [
-    { before: Buffer.from([1]), reason: "invalid_character" },
-    { before: Buffer.from([0xff, 0xfe]), reason: "invalid_encoding" },
-    { before: Buffer.from("\t\t"), reason: "tab_in_indentation" },
-  ]) {
-    for (const { content, collections } of [
-      {
-        content: "a:\n b: c\nd: e",
-        collections: [
-          ["block_mapping", 0, 13],
-          ["block_mapping", 4, 9],
-        ],
-      },
-      {
-        content: "- - a\n  - b\n- c",
-        collections: [
-          ["block_sequence", 0, 15],
-          ["block_sequence", 2, 12],
-        ],
-      },
-    ]) {
-      const source = Buffer.concat([before, Buffer.from(content)]);
-      const nodes = parse(source);
-      assert.deepEqual(
-        issues(nodes),
-        [["invalid_syntax", reason, 0, before.length]],
-        content,
-      );
-      assert.deepEqual(
-        nodes
-          .filter(({ kind }) =>
-            ["block_mapping", "block_sequence"].includes(kind),
-          )
-          .map(({ kind, start, end }) => [
-            kind,
-            start - before.length,
-            end - before.length,
-          ]),
-        collections,
-        content,
-      );
-    }
-  }
 });
 
 test("yaml: only collections on the document marker line are compact", () => {

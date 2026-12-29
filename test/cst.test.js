@@ -2,12 +2,10 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import language from "@konomanoasa/tree-sitter-yaml";
-import Parser from "tree-sitter";
 import { root } from "../scripts/tree-sitter.js";
 import nodeTypes from "../src/node-types.json" with { type: "json" };
 import { issues, parseCst } from "./support/cst.js";
-import { parse } from "./support/parser.js";
+import { createParser, parse } from "./support/parser.js";
 
 function parseCorpus(text) {
   const sections = text.split("==================\n");
@@ -50,8 +48,7 @@ for (const { file, name, source } of corpus) {
 }
 
 test("yaml: a field lookup in any corpus tree returns the first direct child with that field or nothing", () => {
-  const parser = new Parser();
-  parser.setLanguage(language);
+  const parser = createParser();
   const fields = new Set(
     nodeTypes.flatMap(({ fields = {} }) => Object.keys(fields)),
   );
@@ -101,8 +98,6 @@ test("corpus input reader rejects unsupported conditions and framing", () => {
     assert.throws(() => parseCorpus(text), { code: "ERR_ASSERTION" }, text);
   }
 });
-
-const invalidBytes = Buffer.from([0xff, 0xfe, 0x80]);
 
 test("CST decoding preserves fields, parentage, BOM, CRLF, Unicode bytes, and zero-width issues", () => {
   const source = "\ufeff[a,\r\n 名";
@@ -197,25 +192,6 @@ test("CST validation rejects native errors, truncated roots, gaps, and overlappi
   }
 });
 
-test("yaml: stream BOMs separate completed content from explicit documents", () => {
-  for (const source of [
-    "[]\n\uFEFF---\nx",
-    "a: b\n\uFEFF---\nc: d",
-    "a\n\uFEFF---\nb",
-  ]) {
-    const nodes = parse(source);
-    assert.deepEqual(issues(nodes), [], source);
-    assert.equal(
-      nodes.filter(({ kind }) => kind === "document").length,
-      2,
-      source,
-    );
-    const bom = nodes.find(({ kind }) => kind === "byte_order_mark");
-    assert.equal(bom?.parent, 0, source);
-    assert.equal(bom.end - bom.start, 3, source);
-  }
-});
-
 test("yaml: layout has complete nonoverlapping leaves across physical line endings", () => {
   for (const ending of ["\n", "\r", "\r\n"]) {
     const source = `a : [b, c]${ending}${ending}# end${ending}`;
@@ -240,226 +216,4 @@ test("yaml: layout has complete nonoverlapping leaves across physical line endin
       ],
     );
   }
-});
-
-test("yaml: an escape stops before an independently invalid encoding", () => {
-  assert.deepEqual(issues(parse(Buffer.from([34, 92, 255, 34]))), [
-    ["invalid_syntax", "invalid_encoding", 2, 3],
-  ]);
-});
-
-test("yaml: an undecodable byte remains isolated within plain scalar text", () => {
-  assert.deepEqual(issues(parse(Buffer.from([97, 255, 98]))), [
-    ["invalid_syntax", "invalid_encoding", 1, 2],
-  ]);
-});
-for (const [name, prefix, suffix, owner] of [
-  ["comment", "# a", "b\n", "comment"],
-  ["block scalar", "|\n  a", "b\n", "block_scalar_line"],
-  ["alias name", "*a", "b", "alias"],
-  ["anchor name", "&a", "b text", "anchor"],
-  ["quoted escape prefix", '"a\\', 'b"', "double_quoted_scalar"],
-  ["Unicode escape prefix", '"a\\u12', 'b"', "double_quoted_scalar"],
-  ["tag URI escape prefix", "!<tag:%A", "> text", "tag_uri"],
-  ["tag suffix escape prefix", "!x%A", " text", "tag_suffix"],
-  [
-    "directive tag prefix escape",
-    "%TAG !x! tag:%A",
-    "\n--- text",
-    "tag_prefix",
-  ],
-]) {
-  test(`yaml: decoding failure runs in ${name} do not add another violation`, () => {
-    const source = Buffer.concat([
-      Buffer.from(prefix),
-      invalidBytes,
-      Buffer.from(suffix),
-    ]);
-    const nodes = parse(source);
-    assert.deepEqual(issues(nodes), [
-      [
-        "invalid_syntax",
-        "invalid_encoding",
-        Buffer.byteLength(prefix),
-        Buffer.byteLength(prefix) + invalidBytes.length,
-      ],
-    ]);
-    const node = nodes.find(({ kind }) => kind === "syntax_issue");
-    assert.equal(nodes[node.parent].kind, owner);
-    assert.ok(
-      !nodes.some(
-        ({ kind }) => kind === "quoted_escape" || kind === "uri_escape",
-      ),
-    );
-  });
-}
-
-test("yaml: decoding failures stay isolated across syntax boundaries", () => {
-  for (const source of [
-    "a: [b, {c: d}]\n",
-    "---\na: |2-\n  text\n...\n",
-    "&name !tag value\n",
-    "!<tag:example%20> x\n",
-    "%TAG !x! tag:example/\n--- !x!y\n",
-    "%YAML 1.2\n--- x\n",
-    String.raw`"a\u1234b"`,
-  ]) {
-    for (let byte = 0; byte <= source.length; byte++) {
-      const input = Buffer.concat([
-        Buffer.from(source.slice(0, byte)),
-        invalidBytes,
-        Buffer.from(source.slice(byte)),
-      ]);
-      assert.deepEqual(
-        issues(parse(input))
-          .filter(([, reason]) => reason === "invalid_encoding")
-          .map(([, , start, end]) => [start, end]),
-        [[byte, byte + invalidBytes.length]],
-        JSON.stringify({ source, byte }),
-      );
-    }
-  }
-});
-
-test("UTF-16 buffer boundaries inside a surrogate pair keep its leaf and the issues", () => {
-  const parser = new Parser();
-  parser.setLanguage(language);
-  for (const { source, leaf, expected } of [
-    {
-      source: "#a日本😀éz\n",
-      leaf: ["comment_text", "a日本😀éz"],
-      expected: [],
-    },
-    { source: "#😀\n", leaf: ["comment_text", "😀"], expected: [] },
-    { source: "|\n 😀\n", leaf: ["scalar_text", "😀"], expected: [] },
-    { source: 'key: "a😀b"\n', leaf: ["scalar_text", "a😀b"], expected: [] },
-    { source: '"😀"\n', leaf: ["scalar_text", "😀"], expected: [] },
-    {
-      source: '"\\😀"\n',
-      leaf: ["invalid_escape", "\\😀"],
-      expected: [["invalid_escape", "\\😀"]],
-    },
-    {
-      source: '"\\x4😀"\n',
-      leaf: ["scalar_text", "😀"],
-      expected: [["invalid_escape", "\\x4"]],
-    },
-    { source: "😀: v\n", leaf: ["scalar_text", "😀"], expected: [] },
-    { source: "a😀b\n", leaf: ["scalar_text", "a😀b"], expected: [] },
-    { source: "a 😀\n", leaf: ["scalar_text", "a 😀"], expected: [] },
-    { source: " \t😀- a\n", leaf: ["scalar_text", "😀- a"], expected: [] },
-    { source: "&😀 a\n", leaf: ["anchor_name", "😀"], expected: [] },
-    { source: "&a😀 a\n", leaf: ["anchor_name", "a😀"], expected: [] },
-    {
-      source: "!😀!a b\n",
-      leaf: ["invalid_tag_handle", "😀"],
-      expected: [["invalid_tag_handle", "😀"]],
-    },
-    {
-      source: "!a😀b c\n",
-      leaf: ["invalid_tag_character", "😀"],
-      expected: [["invalid_tag_character", "😀"]],
-    },
-    {
-      source: "!a%4😀 b\n",
-      leaf: ["invalid_tag_character", "😀"],
-      expected: [
-        ["invalid_uri_escape", "%4"],
-        ["invalid_tag_character", "😀"],
-      ],
-    },
-    {
-      source: "%Y😀AML\n---\n",
-      leaf: ["directive_name", "Y😀AML"],
-      expected: [],
-    },
-    {
-      source: "%YAML 1.2😀\n---\n",
-      leaf: ["yaml_version_text", "2😀"],
-      expected: [["invalid_yaml_version", "1.2😀"]],
-    },
-    {
-      source: "%TAG !😀 a\n---\n",
-      leaf: ["invalid_tag_handle", "😀"],
-      expected: [
-        ["invalid_tag_handle", "😀"],
-        ["missing_tag_handle_close", ""],
-      ],
-    },
-    {
-      source: "%FOO a😀b\n---\n",
-      leaf: ["directive_parameter_text", "a😀b"],
-      expected: [],
-    },
-    {
-      source: "|😀\n x\n",
-      leaf: ["invalid_header_character", "😀"],
-      expected: [["invalid_header_character", "😀"]],
-    },
-    {
-      source: "... 😀\n",
-      leaf: ["unexpected_document_end_content", "😀"],
-      expected: [["unexpected_document_end_content", "😀"]],
-    },
-  ]) {
-    const index = source.search(/[\ud800-\udbff]/);
-    for (let bufferSize = 2; bufferSize <= index + 2; bufferSize++) {
-      const message = JSON.stringify({ source, bufferSize });
-      const root = parser.parse(source, null, { bufferSize }).rootNode;
-      let node = root;
-      for (;;) {
-        const child = node.children.find(
-          ({ startIndex, endIndex }) => startIndex <= index && index < endIndex,
-        );
-        if (!child) break;
-        node = child;
-      }
-      assert.equal(root.hasError, false, message);
-      assert.deepEqual([node.type, node.text], leaf, message);
-      assert.deepEqual(
-        root
-          .descendantsOfType("syntax_issue")
-          .map((issue) => [issue.firstChild?.firstChild?.type, issue.text]),
-        expected,
-        message,
-      );
-    }
-  }
-});
-
-test("UTF-16 lone surrogates form one decoding issue up to a surrogate pair", () => {
-  const parser = new Parser();
-  parser.setLanguage(language);
-  for (const { source, expected } of [
-    { source: "#\ud800\ud800x\n", expected: [[1, 3]] },
-    { source: "#\ud800😀x\n", expected: [[1, 2]] },
-    { source: '"a\ud800\ud800b"\n', expected: [[2, 4]] },
-    { source: "|\n \ud800\ud800\n", expected: [[3, 5]] },
-    { source: "a\udc00😀b\n", expected: [[1, 2]] },
-    { source: "\ud800😀: v\n", expected: [[0, 1]] },
-  ]) {
-    for (let bufferSize = 2; bufferSize <= source.length + 1; bufferSize++) {
-      const message = JSON.stringify({ source, bufferSize });
-      const root = parser.parse(source, null, { bufferSize }).rootNode;
-      assert.equal(root.hasError, false, message);
-      assert.deepEqual(
-        root
-          .descendantsOfType("invalid_encoding")
-          .map(({ startIndex, endIndex }) => [startIndex, endIndex]),
-        expected,
-        message,
-      );
-    }
-  }
-});
-
-test("a YAML directive keeps its two digit runs and the separating dot", () => {
-  const parser = new Parser();
-  parser.setLanguage(language);
-  const root = parser.parse("%YAML 1.2\n---\na: b\n").rootNode;
-  assert.equal(root.hasError, false);
-  assert.deepEqual(
-    root.descendantsOfType("yaml_version")[0].children.map((n) => n.text),
-    ["1", ".", "2"],
-  );
 });

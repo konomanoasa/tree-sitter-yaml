@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import language from "@konomanoasa/tree-sitter-yaml";
-import Parser from "tree-sitter";
-import { implicitKeyCharacterLimit, issues } from "./support/cst.js";
+import { issues, snapshot } from "./support/cst.js";
 import {
   applyEdits,
   assertEditHistory,
   assertIncrementalEqualsFresh,
+  createParser,
+  implicitKeyCharacterLimit,
 } from "./support/parser.js";
 
 const invalidBytes = Buffer.from([0xff, 0xfe, 0x80]);
@@ -1464,14 +1464,6 @@ test("yaml: directive argument edits restore their structure and EOF outcomes", 
   }
 });
 
-function snapshot(node) {
-  const children = node.children.map((child, index) => [
-    node.fieldNameForChild(index),
-    snapshot(child),
-  ]);
-  return [node.type, node.startIndex, node.endIndex, children];
-}
-
 const undecodable = String.fromCharCode(0xd800);
 for (const { name, source } of [
   {
@@ -1489,8 +1481,7 @@ for (const { name, source } of [
 ]) {
   test(`yaml: ${name} keep their tree and fields when a stopped parse is resumed`, () => {
     const maximumCount = 50;
-    const parser = new Parser();
-    parser.setLanguage(language);
+    const parser = createParser();
     let stops = 0;
     for (let count = 1; count <= maximumCount; count++) {
       const initial = source(count);

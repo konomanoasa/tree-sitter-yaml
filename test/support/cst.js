@@ -1,45 +1,89 @@
 import assert from "node:assert/strict";
 
-const implicitKeyCharacterLimit = 1024;
-const newlineByte = 0x0a;
-const utf8Bom = Buffer.from([0xef, 0xbb, 0xbf]);
+export function snapshot(node) {
+  return [
+    node.type,
+    node.isNamed,
+    node.isMissing,
+    node.startIndex,
+    node.endIndex,
+    node.startPosition,
+    node.endPosition,
+    node.children.map((child, index) => [
+      node.fieldNameForChild(index),
+      snapshot(child),
+    ]),
+  ];
+}
 
-function parseCst(text, source) {
-  const bytes = Buffer.from(source);
-  const starts = [0];
-  for (const [offset, value] of bytes.entries())
-    if (value === newlineByte) starts.push(offset + 1);
-  const nodes = [],
-    ancestors = [];
-  for (const line of text.split("\n")) {
-    const location = /^([0-9]+):([0-9]+) +- +([0-9]+):([0-9]+) +/.exec(line);
-    if (!location) continue;
-    const [position, startRow, startColumn, endRow, endColumn] = location;
-    const match = /^(([a-z_]+): )?([a-z_]+|ERROR|MISSING)/.exec(
-      line.slice(position.length),
+function lineOffsets(bytes) {
+  const offsets = [0];
+  const newlineByte = 0x0a;
+  for (const [index, byte] of bytes.entries()) {
+    if (byte === newlineByte) offsets.push(index + 1);
+  }
+  return offsets;
+}
+
+function* cstRows(output) {
+  for (const line of output.split("\n")) {
+    const match = /^([0-9]+:[0-9]+) +- +([0-9]+:[0-9]+)( +)([^\n]*)$/.exec(
+      line,
     );
     if (!match) continue;
-    const [, , field, kind] = match;
-    const indentation = position.length;
-    while (ancestors.length && ancestors.at(-1).indentation >= indentation)
-      ancestors.pop();
-    const start = starts[Number(startRow)] + Number(startColumn);
-    const end = starts[Number(endRow)] + Number(endColumn);
-    nodes.push({
-      kind,
-      field: field ?? null,
-      start,
-      end,
-      parent: ancestors.at(-1)?.index ?? null,
-    });
-    ancestors.push({ indentation, index: nodes.length - 1 });
+    const [, start, end, padding, label] = match;
+    const recovery = label.startsWith("•");
+    const content = recovery ? label.slice(1) : label;
+    if (content.startsWith("`")) continue;
+    const width = line.indexOf("-") - 1;
+    const depth =
+      padding.length - Math.max(0, width - end.length) + Number(recovery);
+    yield { start, end, depth, content, line, recovery };
   }
-  assert.equal(nodes[0]?.kind, "stream", text);
-  assert.equal(nodes[0].end, bytes.length, text);
+}
+
+export function parseCst(cst, source) {
+  const bytes = Buffer.from(source);
+  const offsets = lineOffsets(bytes);
+  const nodes = [];
+  const ancestors = [];
+  for (const row of cstRows(cst)) {
+    const { start, end, content, depth } = row;
+    assert.ok(!row.recovery, cst);
+    const label =
+      /^(?:([a-z_0-9]+): )?([a-z_0-9]+|ERROR|MISSING|"(?:[^"\\]|\\.)*")/.exec(
+        content,
+      );
+    if (!label) continue;
+    const [, field, kind] = label;
+    while (ancestors.at(-1)?.depth >= depth) ancestors.pop();
+    const parent = ancestors.at(-1)?.index ?? null;
+    const [startRow, startColumn] = start.split(":").map(Number);
+    const [endRow, endColumn] = end.split(":").map(Number);
+    ancestors.push({ depth, index: nodes.length });
+    const named = !kind.startsWith('"');
+    nodes.push({
+      kind: named ? kind : JSON.parse(kind),
+      field: field ?? null,
+      parent,
+      start: offsets[startRow] + startColumn,
+      end: offsets[endRow] + endColumn,
+    });
+  }
+  assert.equal(nodes[0]?.kind, "stream", cst);
+  assert.equal(nodes[0].end, bytes.length, cst);
   assert.ok(
     !nodes.some(({ kind }) => kind === "ERROR" || kind === "MISSING"),
-    text,
+    cst,
   );
+  assertCoverage(nodes, bytes, cst);
+  issues(nodes);
+  return nodes;
+}
+
+const utf8Bom = Buffer.from([0xef, 0xbb, 0xbf]);
+
+function assertCoverage(nodes, bytes, text) {
   const parents = new Set(nodes.map(({ parent }) => parent));
   let covered = bytes.subarray(0, utf8Bom.length).equals(utf8Bom)
     ? utf8Bom.length
@@ -58,18 +102,17 @@ function parseCst(text, source) {
     covered = node.end;
   }
   assert.equal(covered, bytes.length, `Unowned source suffix: ${text}`);
-  issues(nodes);
-  return nodes;
 }
 
-function issues(nodes) {
+export function issues(nodes) {
   return nodes.flatMap((node, index) => {
     if (node.kind !== "syntax_issue") return [];
-    const outcome = nodes[index + 1],
-      reason = nodes[index + 2];
+    const outcome = nodes[index + 1];
+    const reason = nodes[index + 2];
+    assert.ok(outcome && reason, "missing issue outcome or reason");
     assert.equal(node.field, "issue");
-    assert.equal(outcome.parent, index);
     assert.ok(["invalid_syntax", "incomplete_syntax"].includes(outcome.kind));
+    assert.equal(outcome.parent, index);
     assert.equal(reason.parent, index + 1);
     assert.deepEqual(
       [outcome.start, outcome.end, reason.start, reason.end],
@@ -79,4 +122,6 @@ function issues(nodes) {
   });
 }
 
-export { implicitKeyCharacterLimit, issues, parseCst };
+export function counts(nodes, kinds) {
+  return kinds.map((kind) => nodes.filter((node) => node.kind === kind).length);
+}
