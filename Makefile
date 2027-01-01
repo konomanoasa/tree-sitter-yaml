@@ -1,5 +1,5 @@
 NAME := tree-sitter-yaml
-VERSION := 0.14.2
+VERSION := 0.14.3
 DESCRIPTION := Tree-sitter grammar for YAML.
 HOMEPAGE_URL := https://github.com/konomanoasa/tree-sitter-yaml
 
