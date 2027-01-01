@@ -480,7 +480,6 @@ static const enum Token sequence_endings[] = {
   SEQUENCE_IN_SEQUENCE_END,
   SEQUENCE_IN_SHARED_END
 };
-// Between members, also where a repetition ends and no member may start.
 static bool in_mapping(const bool *valid) {
   return any_valid(valid, mapping_endings, COUNT(mapping_endings));
 }
@@ -988,11 +987,12 @@ static bool word_char(int32_t c) {
     (c >= '0' && c <= '9') ||
     c == '-';
 }
+static bool ascii_in(int32_t c, const char *set) {
+  return c > 0 && c < 128 && memchr(set, c, strlen(set));
+}
 static bool uri_char(int32_t c, bool suffix) {
   return word_char(c) ||
-    (c > 0 &&
-      c < 128 &&
-      strchr("#;/?:@&=+$,_.!~*'()[]", (int)c) &&
+    (ascii_in(c, "#;/?:@&=+$,_.!~*'()[]") &&
       (!suffix || (c != '!' && !flow_indicator(c))));
 }
 static bool scan_name(Scanner *s, TSLexer *l, const bool *valid) {
@@ -1392,7 +1392,7 @@ static bool scan_escape(Scanner *s, TSLexer *l, const bool *valid) {
                                      : INVALID_ESCAPE
     );
   int32_t c = l->lookahead;
-  bool ok = c > 0 && c < 128 && strchr("0abtnvfre \t\"/\\N_LP", (int)c);
+  bool ok = ascii_in(c, "0abtnvfre \t\"/\\N_LP");
   unsigned digits = c == 'x' ? 2 : c == 'u' ? 4 : c == 'U' ? 8 : 0;
   step(l);
   l->mark_end(l);
@@ -1486,11 +1486,7 @@ static bool scan_plain(Scanner *s, TSLexer *l, const bool *valid) {
   bool text = false;
   if (s->first) {
     s->first = false;
-    if (
-      l->lookahead > 0 &&
-      l->lookahead < 128 &&
-      strchr(",]}@`%&*!|>", (int)l->lookahead)
-    )
+    if (ascii_in(l->lookahead, ",]}@`%&*!|>"))
       return take(l, valid, INVALID_SCALAR_START);
     if (l->lookahead == '-' || l->lookahead == '?' || l->lookahead == ':') {
       if (step_boundary(l, s->flow)) {
@@ -1931,7 +1927,7 @@ static bool scan_node_start(Scanner *s, TSLexer *l, const bool *valid) {
   if ((kind == LITERAL_START || kind == FOLDED_START) && !valid[kind])
     kind = PLAIN_START;
   bool collection = block_collection(kind);
-  // Appended text may still turn the node into a key, or its colon into text.
+  // Appending text can change whether ':' starts a value.
   if (s->block_eof && s->provisional_indent == -2) {
     if (collection && column > s->indent) s->provisional_indent = s->indent;
     if (!collection && column < s->indent) s->provisional_indent = column;

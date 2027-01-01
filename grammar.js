@@ -538,8 +538,6 @@ export default grammar({
     _mapping_members: ($) => mappingMembers($, $.block_mapping_pair),
     _shared_mapping_members: ($) =>
       mappingMembers($, alias($.shared_pair, $.block_mapping_pair)),
-    // The wrapper gives both users the same repetition states,
-    // so an edit leaves the later pairs reusable.
     _mapping_run: ($) => $._mapping_members,
     _shared_mapping_run: ($) => $._shared_mapping_members,
     _mapping_extra: ($) =>
